@@ -4,7 +4,7 @@
 // ~/.weft (see projects.mjs's weftHome()). Used by devtunnel.mjs (shared relay/tunnel discovery)
 // and station.mjs (live device-connection bookkeeping) — this file knows nothing about either;
 // it just reads/writes JSON atomically and answers "is this pid still running", cross-platform.
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { weftHome } from "./projects.mjs";
@@ -28,9 +28,10 @@ export function readRegistry(fileName, { baseDir } = {}) {
 export function writeRegistryAtomic(fileName, data, { baseDir } = {}) {
   const dir = weftHome(baseDir);
   const file = join(dir, fileName);
+  let tmp = null;
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const tmp = join(dir, `.${fileName}.${process.pid}.${randomUUID()}.tmp`);
+    tmp = join(dir, `.${fileName}.${process.pid}.${randomUUID()}.tmp`);
     writeFileSync(tmp, JSON.stringify(data), { mode: 0o600 });
     try {
       chmodSync(tmp, 0o600);
@@ -40,8 +41,49 @@ export function writeRegistryAtomic(fileName, data, { baseDir } = {}) {
     renameSync(tmp, file);
     return true;
   } catch {
+    // A failed rename (Windows: the target is open in another process) must not strand the
+    // temporary copy; thousands of these once accumulated in ~/.weft.
+    if (tmp) {
+      try {
+        rmSync(tmp, { force: true });
+      } catch {
+        // best-effort
+      }
+    }
     return false;
   }
+}
+
+/** `.<file>.<pid>.<uuid>.tmp`: the temporary copies Weft's atomic writers create in ~/.weft. */
+const STRANDED_TEMP_FILE = /^\..+\.\d+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/i;
+export const STRANDED_TEMP_MIN_AGE_MS = 60 * 60_000;
+
+/**
+ * Delete atomic-write temporaries stranded in ~/.weft by failed renames. Only files old enough
+ * that no writer can still be about to rename them. Returns how many were removed; never throws.
+ */
+export function sweepStrandedTempFiles({ baseDir, now = Date.now(), minAgeMs = STRANDED_TEMP_MIN_AGE_MS } = {}) {
+  const dir = weftHome(baseDir);
+  let removed = 0;
+  let names;
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return 0;
+  }
+  for (const name of names) {
+    if (!STRANDED_TEMP_FILE.test(name)) continue;
+    const path = join(dir, name);
+    try {
+      const info = statSync(path);
+      if (!info.isFile() || now - info.mtimeMs < minAgeMs) continue;
+      rmSync(path, { force: true });
+      removed += 1;
+    } catch {
+      // Gone already, or in use: leave it for the next sweep.
+    }
+  }
+  return removed;
 }
 
 /** Best-effort delete of a registry file under ~/.weft. Never throws. */

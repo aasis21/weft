@@ -55,6 +55,7 @@ import { createManagement } from "../src/management.mjs";
 import { openControlCenter, inspectControlCenter, stopControlCenter, createControlCenterHost } from "../src/controlCenter.mjs";
 import { installControlCenterShortcut } from "../src/controlCenterShortcut.mjs";
 import { decideStationAction, expectedStationIdentity, stationSummaryLines, cleanupNodePtyBackups } from "../src/ensureStation.mjs";
+import { checkCopilotSetup } from "../src/copilotHealth.mjs";
 
 const [, , command = "ui", ...args] = process.argv;
 const management = createManagement({ cliPath: fileURLToPath(import.meta.url) });
@@ -235,6 +236,9 @@ async function main() {
       for (const entry of diagnostics.entries) console.log(
         `${entry.timestamp} ${entry.level} ${entry.event} ${Object.entries(entry.fields).map(([key, value]) => `${key}=${value}`).join(" ")}`,
       );
+    } else if (command === "doctor") {
+      if (args.length) throw new Error("Usage: weft doctor");
+      doctor();
     } else if (command === "show-permission") {
       showPermission();
     } else if (command === "set-pairing") {
@@ -1858,6 +1862,19 @@ function runBootstrapInstaller() {
   if (res.status !== 0) throw new Error(`Installer exited with code ${res.status}`);
 }
 
+/** Check the Copilot setup Weft runs inside: a phone launch fails when Copilot loads no extensions. */
+function doctor() {
+  const findings = checkCopilotSetup({ extensionDir: extensionInstallDir() });
+  const version = spawnSync("copilot", ["--version"], { encoding: "utf8", timeout: 20_000, windowsHide: true });
+  const versionLine = String(version.stdout ?? "").split(/\r?\n/).find((line) => line.trim());
+  findings.unshift(versionLine
+    ? { level: "ok", check: "Copilot CLI", detail: versionLine.trim() }
+    : { level: "error", check: "Copilot CLI", detail: "`copilot --version` did not run; is Copilot CLI on PATH?" });
+  const label = { ok: "OK   ", warn: "WARN ", error: "ERROR" };
+  for (const finding of findings) console.log(`${label[finding.level]} ${finding.check}: ${finding.detail}`);
+  if (findings.some((finding) => finding.level === "error")) process.exitCode = 1;
+}
+
 function usage() {
   console.log(`Usage:
   weft                              Open Control Center in its own window (same as weft ui)
@@ -1879,7 +1896,7 @@ function usage() {
   weft set-logging <on|off>
   weft show-logging
   weft logs
-  weft set-pairing <persistent|ephemeral>
+  weft doctor
   weft rotate-pairing
   weft devtunnel start [--foreground]
   weft devtunnel <status|stop>
@@ -1896,6 +1913,8 @@ Control shows Station/connection/mobile status and explicit Start/Stop/Restart.
 Setup combines project registration, transport and access settings.
 Local diagnostics default on. Use \`weft set-logging off|on\`, or Setup's logging checkbox.
 \`weft show-logging\` checks it; \`weft logs\` reads up to 100 sanitized local entries.
+\`weft doctor\` checks the Copilot setup Weft runs inside, such as a plugin that stops
+Copilot from loading extensions (phone-started sessions then never report in).
 Updated Weft writers apply the switch live; existing logs and Copilot history remain unchanged.
 Opening or closing the dashboard does not start or stop Station, relay or Copilot.
 Use \`weft help\` (or --help / -h) for this command reference.

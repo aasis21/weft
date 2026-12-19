@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, existsSync, writeFileSync, readdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, existsSync, utimesSync, writeFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
-import { clearRegistry, isPidAlive, readRegistry, writeRegistryAtomic } from "../src/registryFile.mjs";
+import {
+  STRANDED_TEMP_MIN_AGE_MS, clearRegistry, isPidAlive, readRegistry, sweepStrandedTempFiles, writeRegistryAtomic,
+} from "../src/registryFile.mjs";
 
 test("readRegistry returns null when the file doesn't exist", () => {
   const dir = mkdtempSync(join(tmpdir(), "weft-registry-"));
@@ -46,6 +48,36 @@ test("writeRegistryAtomic never leaves a stray .tmp file behind on success", () 
     writeRegistryAtomic("thing.json", { a: 1 }, { baseDir: dir });
     const entries = readdirSync(dir);
     assert.deepEqual(entries, ["thing.json"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("writeRegistryAtomic removes its temporary copy when the rename fails", () => {
+  const dir = mkdtempSync(join(tmpdir(), "weft-registry-"));
+  try {
+    // A non-empty directory at the target path makes the final rename fail on every platform.
+    mkdirSync(join(dir, "thing.json"));
+    writeFileSync(join(dir, "thing.json", "keep"), "x");
+    assert.equal(writeRegistryAtomic("thing.json", { a: 1 }, { baseDir: dir }), false);
+    assert.deepEqual(readdirSync(dir), ["thing.json"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("sweepStrandedTempFiles removes only old atomic-write temporaries", () => {
+  const dir = mkdtempSync(join(tmpdir(), "weft-registry-"));
+  try {
+    const uuid = "1037526d-11c6-465d-aff1-422fae8113be";
+    const old = `.attached-sessions.json.349312.${uuid}.tmp`;
+    const fresh = `.devtunnel.json.42688.${uuid}.tmp`;
+    for (const name of [old, fresh, "keep.tmp", "thing.json"]) writeFileSync(join(dir, name), "{}");
+    const longAgo = (Date.now() - 2 * STRANDED_TEMP_MIN_AGE_MS) / 1000;
+    utimesSync(join(dir, old), longAgo, longAgo);
+    utimesSync(join(dir, "keep.tmp"), longAgo, longAgo);
+    assert.equal(sweepStrandedTempFiles({ baseDir: dir }), 1);
+    assert.deepEqual(readdirSync(dir).sort(), [fresh, "keep.tmp", "thing.json"].sort());
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

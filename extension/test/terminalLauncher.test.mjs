@@ -61,7 +61,7 @@ writeFileSync(${JSON.stringify(captured)}, JSON.stringify({
   if (process.platform !== "win32") {
     await promisify(execFile)("/bin/bash", [launcher], { timeout: 5_000 });
     assert.deepEqual(JSON.parse(readFileSync(captured, "utf8")), {
-      args: ["-n", "Mac's $session", "--allow-all"], cwd: realpathSync(directory),
+      args: ["-n", "Mac's $session", "--experimental", "--allow-all"], cwd: realpathSync(directory),
       identity: result.identityFile, channel: "mac-launch",
     });
   }
@@ -229,7 +229,7 @@ test("launchCopilotSession builds argv/env for headless spawn without shell", as
   assert.ok(result.identityFile);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].command, "copilot");
-  assert.deepEqual(calls[0].args, ["-n", "brave-otter", "--allow-all"]);
+  assert.deepEqual(calls[0].args, ["-n", "brave-otter", "--experimental", "--allow-all"]);
   assert.equal(calls[0].options.cwd, projectDir);
   assert.equal(calls[0].options.shell, false);
   assert.equal(calls[0].options.env.WEFT_CHANNEL_ID, "chan-spawn");
@@ -294,6 +294,7 @@ test("launchCopilotSession bakes identity into a launcher script for windows-ter
 
   assert.equal(result.ok, true);
   assert.equal(calls[0].command, "wt.exe");
+  assert.match(result.launchMarker, /^weft-launch-\d+-[0-9a-f-]{36}\.cmd$/, "Station can later find this launch's console");
   // Last argv element is the launcher script routed through cmd.exe /k.
   const launcherPath = calls[0].args.at(-1);
   cleanupFiles.push(launcherPath);
@@ -305,7 +306,7 @@ test("launchCopilotSession bakes identity into a launcher script for windows-ter
   assert.ok(script.includes(`set "WEFT_IDENTITY_FILE=${identityFile}"`));
   assert.ok(script.includes(`set "WEFT_CHANNEL_ID=chan-wt"`));
   assert.ok(script.includes(`cd /d "${projectDir}"`));
-  assert.ok(script.includes(`copilot -n "brave otter" --allow-all`));
+  assert.ok(script.includes(`copilot -n "brave otter" --experimental --allow-all`));
 });
 
 test("launchCopilotSession resumes an existing session by id in its cwd (no -n name)", async () => {
@@ -336,7 +337,7 @@ test("launchCopilotSession resumes an existing session by id in its cwd (no -n n
 
   assert.equal(result.ok, true);
   assert.equal(calls[0].command, "copilot");
-  assert.deepEqual(calls[0].args, ["--resume=sid-123", "--allow-all"]);
+  assert.deepEqual(calls[0].args, ["--resume=sid-123", "--experimental", "--allow-all"]);
   assert.equal(calls[0].options.cwd, sessionCwd);
   assert.equal(calls[0].options.env.WEFT_CHANNEL_ID, "chan-resume");
 });
@@ -360,7 +361,7 @@ test("launchCopilotSession leaves an unnamed fresh session for Copilot to title 
       },
     });
     assert.equal(result.ok, true);
-    assert.deepEqual(calls[0].args, []);
+    assert.deepEqual(calls[0].args, ["--experimental"]);
   } finally {
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete process.env[key];

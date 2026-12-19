@@ -50,7 +50,7 @@ import {
   loadDefaultPermissionMode,
   loadDeviceName,
 } from "./transportConfig.mjs";
-import { isPidAlive, readRegistry, writeRegistryAtomic } from "./registryFile.mjs";
+import { isPidAlive, readRegistry, sweepStrandedTempFiles, writeRegistryAtomic } from "./registryFile.mjs";
 import { resolveVersion } from "./version.mjs";
 import { createDeviceTelemetryCollector } from "./deviceTelemetry.mjs";
 import { createTerminalHost } from "./terminalHost.mjs";
@@ -68,6 +68,7 @@ import { createSessionControlClient } from "./sessionControl.mjs";
 import { createOpenRequests } from "./openRequests.mjs";
 import { createOpenSession } from "./openSession.mjs";
 import { launchCopilotSession } from "./terminalLauncher.mjs";
+import { closeLaunchedConsole, diagnoseCopilotLaunch } from "./copilotHealth.mjs";
 import { verifyProcessIdentity } from "./processIdentity.mjs";
 import { createAttentionLease, openPairedEndpoint } from "./pairedEndpoint.mjs";
 import { appendStationLog } from "./stationLog.mjs";
@@ -569,6 +570,8 @@ export function createStation({
     schedulePairingGrantRefresh();
     startRecordWatch();
     stage("recovering-session-operations");
+    const swept = sweepStrandedTempFiles({ baseDir: connectionsHome });
+    if (swept) appendStationLog("station.temp_files_swept", { count: swept }, { baseDir: connectionsHome });
     try {
       await sessionOpener.reconcile();
     } catch (error) {
@@ -593,6 +596,8 @@ export function createStation({
       control: clientFor,
       storeAuthority,
       isPidAlive,
+      diagnoseLaunch: ({ since }) => diagnoseCopilotLaunch({ since }),
+      closeLaunch: (record) => closeLaunchedConsole(record.result?.launchMarker),
       log: stationLog,
       onStatus: (status) => sendOpenStatus(status),
       sessions: {

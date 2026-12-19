@@ -237,6 +237,16 @@ terminal broker outcomes and operation identifiers help isolate slow discovery
 from failed launch or connection. Nothing is uploaded automatically; review even
 sanitized output before sharing. See [privacy](../PRIVACY.md#local-diagnostics).
 
+If sessions started from the phone never report in, run `weft doctor`. Weft runs
+as a Copilot extension, so anything that stops Copilot loading extensions stops a
+phone launch. `weft doctor` reports the Copilot CLI version, whether extensions are
+turned off, enabled plugins installed inside a Windows app folder (newer Copilot
+builds can be denied access there and then load no extensions at all), and
+extension-loading failures in the last day of `~/.copilot/logs`. When Station
+finds that failure for a launch, it fails the request early with the plugin's name,
+closes the Copilot console it opened (Windows), and no longer holds the session
+against a resume.
+
 **Diagnostics -> Phone traffic** shows the latest 100 encrypted messages between this
 laptop and your phone, refreshed every 2 seconds only while that page is open. Rows
 show time, direction (Phone -> Laptop or Laptop -> Phone), Station or session, a

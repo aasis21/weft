@@ -951,10 +951,10 @@ test("open_session for a project launches one Copilot with the request's identit
       identityFiles.push(broker);
       const launcher = readFileSync(broker, "utf8").match(/\/k "([^"]+\.cmd)"/)[1].replaceAll("%%", "%");
       identityFiles.push(launcher);
-      assert.ok(readFileSync(launcher, "utf8").includes("copilot -n phone-started --allow-all"));
+      assert.ok(readFileSync(launcher, "utf8").includes("copilot -n phone-started --experimental --allow-all"));
     } else {
       assert.equal(spawnCalls[0].command, "copilot");
-      assert.deepEqual(spawnCalls[0].args, ["-n", "phone-started", "--allow-all"]);
+      assert.deepEqual(spawnCalls[0].args, ["-n", "phone-started", "--experimental", "--allow-all"]);
     }
     assert.equal(spawnCalls[0].options.cwd, projectDir);
     assert.equal(spawnCalls[0].options.shell, false);

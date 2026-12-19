@@ -22,12 +22,17 @@ export const RUNTIME_DEADLINE_MS = 3 * 60_000;
 export const LINK_DEADLINE_MS = 60_000;
 /** A launch whose outcome is unknown blocks a second launch of the same session for this long. */
 export const UNCERTAIN_LAUNCH_HOLD_MS = 10 * 60_000;
+/** A launch is only diagnosed once Weft is well overdue, so a slow but healthy start is never closed. */
+export const LAUNCH_DIAGNOSIS_DELAY_MS = 30_000;
+export const LAUNCH_DIAGNOSIS_INTERVAL_MS = 5_000;
+/** Station-private result fields: never sent to the phone. */
+const PRIVATE_RESULT_FIELDS = new Set(["challengeProof", "launchMarker"]);
 
 /** The public (phone-safe) snapshot of a request. Private fields never leave Station. */
 export function requestSnapshot(record) {
   if (!record) return null;
-  const { challengeProof: _proof, ...rest } = record.result ?? {};
-  const result = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== null && value !== undefined));
+  const result = Object.fromEntries(Object.entries(record.result ?? {})
+    .filter(([key, value]) => !PRIVATE_RESULT_FIELDS.has(key) && value !== null && value !== undefined));
   return {
     requestId: record.requestId,
     revision: record.revision,
@@ -52,10 +57,14 @@ export function createOpenSession({
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   randomId = () => globalThis.crypto.randomUUID(),
   isPidAlive = () => null,
+  diagnoseLaunch = () => null,
+  closeLaunch = async () => ({ ok: false }),
   onStatus = () => {},
   log = () => {},
   runtimeDeadlineMs = RUNTIME_DEADLINE_MS,
   linkDeadlineMs = LINK_DEADLINE_MS,
+  launchDiagnosisDelayMs = LAUNCH_DIAGNOSIS_DELAY_MS,
+  launchDiagnosisIntervalMs = LAUNCH_DIAGNOSIS_INTERVAL_MS,
   pollMs = 1_000,
   commandTimeoutMs = 5_000,
 } = {}) {
@@ -306,9 +315,13 @@ export function createOpenSession({
     if (launched?.ok === false) {
       return (await fail(committed.record, "launch-failed", launched.error ?? "Copilot could not be started.")).record;
     }
+    const marker = typeof launched?.launchMarker === "string" ? launched.launchMarker : null;
     const waiting = await transition(committed.record, {
       stage: "awaiting-runtime",
-      result: Number.isSafeInteger(launched?.pid) && launched.pid > 0 ? { pid: launched.pid } : {},
+      result: {
+        ...(Number.isSafeInteger(launched?.pid) && launched.pid > 0 ? { pid: launched.pid } : {}),
+        ...(marker ? { launchMarker: marker } : {}),
+      },
     }, { fenced: false });
     if (!waiting.applied) return waiting.record;
     watchRuntime(waiting.record.requestId);
@@ -318,6 +331,7 @@ export function createOpenSession({
   /** Background: follow a launched request until its session runtime and link are ready. */
   function watchRuntime(requestId) {
     if (watchers.has(requestId)) return watchers.get(requestId);
+    let nextDiagnosisAt = 0;
     const running = (async () => {
       for (;;) {
         if (stopped) return null;
@@ -347,9 +361,17 @@ export function createOpenSession({
           if (Number.isSafeInteger(pid) && isPidAlive(pid) === false) {
             return (await fail(current, "launch-failed", "Copilot exited before Weft started in it.")).record;
           }
+          const sinceDispatch = now() - (current.dispatchedAt ?? current.createdAt ?? now());
+          if (sinceDispatch >= launchDiagnosisDelayMs && now() >= nextDiagnosisAt) {
+            nextDiagnosisAt = now() + launchDiagnosisIntervalMs;
+            const finding = await diagnose(current);
+            if (finding) return failDiagnosedLaunch(current, finding);
+          }
         }
         const started = current.dispatchedAt ?? current.createdAt ?? now();
         if (now() - started >= runtimeDeadlineMs + (runtime ? linkDeadlineMs : 0)) {
+          const finding = runtime ? null : await diagnose(current);
+          if (finding) return failDiagnosedLaunch(current, finding);
           return (await transition(current, {
             outcome: runtime ? "failed" : "outcome-unknown",
             reason: runtime ? "link-failed" : "runtime-unavailable",
@@ -365,6 +387,37 @@ export function createOpenSession({
     }).finally(() => watchers.delete(requestId));
     watchers.set(requestId, running);
     return running;
+  }
+
+  // ---- launch diagnosis ---------------------------------------------------------------------------
+
+  /** Why a dispatched launch has not reported in, when Copilot says so definitively; else null. */
+  async function diagnose(record) {
+    try {
+      const since = record.dispatchedAt ?? record.createdAt ?? now();
+      const finding = await diagnoseLaunch({ requestId: record.requestId, since });
+      return finding?.message ? finding : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * A launch that can never report in: close the console it left (so it stops holding the
+   * session), then fail with the cause. If the console could not be closed, the launch still
+   * counts as possibly running and keeps blocking a second writer for the usual hold.
+   */
+  async function failDiagnosedLaunch(record, finding) {
+    let closed = { ok: false };
+    try {
+      closed = await closeLaunch(record);
+    } catch {
+      // Reported below as not closed.
+    }
+    log("open.launch_diagnosed", { requestId: record.requestId, cause: finding.cause ?? finding.reason, closed: closed?.ok === true });
+    return (await fail(record, finding.reason ?? "launch-failed", finding.message, {
+      ...(closed?.ok === true ? { closed: true } : { mayBeRunning: true }),
+    })).record;
   }
 
   // ---- public operations --------------------------------------------------------------------------

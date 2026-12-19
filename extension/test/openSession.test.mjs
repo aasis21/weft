@@ -349,3 +349,50 @@ test("Station restart mid-dispatch reports outcome-unknown and holds the session
   assert.equal((await stationB.inspect("open-1")).outcome, "outcome-unknown", "the late launch result changes nothing");
   stationB.stop();
 });
+
+test("a launch Copilot can never report from fails early, closes its console and frees the session", async (t) => {
+  const { state, make } = world(t);
+  const marker = "weft-launch-1-00000000-0000-0000-0000-000000000000.cmd";
+  const closed = [];
+  const finding = { reason: "launch-failed", cause: "extensions-unavailable", message: "Copilot could not load extensions." };
+  const opener = make({
+    launcher: { launch: async (launch) => { state.launches.push(launch); return { ok: true, pid: null, launchMarker: marker }; } },
+    launchDiagnosisDelayMs: 0,
+    launchDiagnosisIntervalMs: 0,
+    runtimeDeadlineMs: 60_000,
+    diagnoseLaunch: async ({ since }) => (Number.isFinite(since) ? finding : null),
+    closeLaunch: async (record) => { closed.push(record.result.launchMarker); return { ok: true }; },
+  });
+  const first = await openExisting(opener, "open-1");
+  assert.equal(first.stage, "awaiting-runtime");
+  assert.equal(first.result.launchMarker, undefined, "the launch marker never reaches the phone");
+  const failed = await waitFor(() => state.statuses.find((status) => status.requestId === "open-1" && status.outcome === "failed"), "failed");
+  assert.equal(failed.reason, "launch-failed");
+  assert.equal(failed.result.message, finding.message);
+  assert.equal(failed.result.closed, true);
+  assert.equal(failed.result.mayBeRunning, undefined);
+  assert.deepEqual(closed, [marker]);
+  const retry = await openExisting(opener, "open-2");
+  assert.equal(retry.result.action, "resume", "a closed failed launch no longer holds the session");
+  opener.stop();
+});
+
+test("a diagnosed launch whose console could not be closed still holds the session", async (t) => {
+  const { make } = world(t);
+  const opener = make({
+    launcher: { launch: async () => ({ ok: true, pid: null, launchMarker: null }) },
+    launchDiagnosisDelayMs: 0,
+    launchDiagnosisIntervalMs: 0,
+    runtimeDeadlineMs: 60_000,
+    diagnoseLaunch: async () => ({ reason: "launch-failed", message: "Copilot could not load extensions." }),
+    closeLaunch: async () => ({ ok: false }),
+  });
+  await openExisting(opener, "open-1");
+  const failed = await waitFor(async () => {
+    const record = await opener.inspect("open-1");
+    return record.outcome === "failed" ? record : null;
+  }, "failed");
+  assert.equal(failed.result.mayBeRunning, true);
+  assert.equal((await openExisting(opener, "open-2")).reason, "owner-unknown", "never a second writer next to it");
+  opener.stop();
+});

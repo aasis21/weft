@@ -8,6 +8,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeIdentityFile } from "./handoffIdentity.mjs";
+import { launchMarkerOf } from "./copilotHealth.mjs";
 import { appendStationLog } from "./stationLog.mjs";
 
 export { writeIdentityFile } from "./handoffIdentity.mjs";
@@ -55,6 +56,9 @@ export async function launchCopilotSession({
     const copilotArgs = resumeSessionId
       ? [`--resume=${resumeSessionId}`]
       : name ? ["-n", name] : [];
+    // Weft itself is a Copilot extension, and newer CLIs load extensions only in experimental
+    // mode. Pass it explicitly so a phone-launched session never starts without Weft.
+    copilotArgs.push("--experimental");
     if (mode === "allow-all") copilotArgs.push("--allow-all");
     // The direct-spawn path (no visible terminal) inherits this env correctly. The visible-terminal
     // launchers below can't rely on it — they route through a terminal broker with its own stale
@@ -83,6 +87,7 @@ export async function launchCopilotSession({
       ok: true,
       identityFile,
       pid: terminal === null && Number.isInteger(child?.pid) && child.pid > 0 ? child.pid : null,
+      launchMarker: launch.launcherFile ? launchMarkerOf(launch.launcherFile) : null,
     };
   } catch (err) {
     log("launch.failed", { code: err?.code ?? err?.name ?? "Error", elapsedMs: Date.now() - startedAt }, "error");

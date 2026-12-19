@@ -191,6 +191,12 @@ do no diagnostic work. Turning it off stops new Weft diagnostic writes; it does
 not delete existing files, affect Copilot's own history, or clear the phone's
 separate event/transcript cache.
 
+When a phone-launched session does not report in, Station reads the start of
+Copilot's own recent process logs in `~/.copilot/logs` on the laptop to recognize
+a known extension-loading failure, and `weft doctor` does the same. The logs are
+never copied or sent; the phone receives only the failure message, which can name
+the Copilot plugin that could not be read but no file paths.
+
 Station, relay and management diagnostics use `~/.weft/station.log`, with one
 rotated backup at approximately 1 MB per file. Active Weft sessions use
 `~/.weft/sessions/<sessionId>.log`, with the same rotation and retention of up to
