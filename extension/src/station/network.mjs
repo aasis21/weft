@@ -56,7 +56,7 @@ function watchForSigninSignal({ baseDir, onSignal }) {
 /**
  * createStationNetwork({ channelId, log, onStatus, baseDir, ...injectables }) → {
  *   kind, transport, start(), stop(), descriptor(), status(), summary(), onStatus(handler),
- *   check(reason), setIdle(idle), signalWake(), acknowledgeNewEndpoint()
+ *   onPhoneDisconnect(handler), check(reason), setIdle(idle), setPhoneAway(away), signalWake(), acknowledgeNewEndpoint()
  * }
  */
 export function createStationNetwork({
@@ -115,6 +115,8 @@ export function createStationNetwork({
           ...tunnelHostOptions,
         });
         void tunnel.start().catch((error) => log("devtunnel.start_failed", { error: error?.name ?? "Error" }, "error"));
+        // The phone left or lost the tunnel: confirm the tunnel at once rather than at the next interval.
+        hub.onRemotePeersGone(channelId, () => { void tunnel?.check("phone-disconnected"); });
       },
       async stop() {
         await tunnel?.stop();
@@ -122,11 +124,13 @@ export function createStationNetwork({
       },
       check: async (reason) => { await tunnel?.check(reason); },
       setIdle: (idle) => tunnel?.setIdle(idle),
+      setPhoneAway: (away) => tunnel?.setPhoneAway(away),
       acknowledgeNewEndpoint: () => tunnel?.acknowledgeNewEndpoint(),
       descriptor: () => {
         const url = tunnel?.url() ?? store.read()?.baseUrl;
         return typeof url === "string" ? { kind: "devtunnel", url } : null;
       },
+      onPhoneDisconnect: (handler) => hub.onRemotePeersGone(channelId, handler),
       summary: () => ({ kind: "devtunnel", state: tunnel?.state() ?? "stopped", url: tunnel?.url() ?? null }),
       watchSignin: true,
     };
@@ -194,8 +198,12 @@ export function createStationNetwork({
       statusHandlers.add(handler);
       return () => statusHandlers.delete(handler);
     },
+    /** The phone's own connection closed (Dev Tunnel only; Supabase relies on phone silence). */
+    onPhoneDisconnect: (handler) => link.onPhoneDisconnect?.(handler) ?? (() => {}),
     check,
     setIdle: (idle) => link.setIdle(idle),
+    /** A paired phone is away within its lease (Dev Tunnel checks the tunnel every minute meanwhile). */
+    setPhoneAway: (away) => link.setPhoneAway?.(away),
     signalWake: () => { void check("wake"); },
     acknowledgeNewEndpoint: () => link.acknowledgeNewEndpoint(),
   };

@@ -389,9 +389,10 @@ What Station does (`extension/src/station/network.mjs`, `relayHub.mjs`,
    (`tunnelId`, `relayPort`, `baseUrl`), checks its port and anonymous connect access, or
    creates a persistent one. It stops stray `devtunnel host` processes for that tunnel and
    runs `devtunnel host <tunnelId>` as its own child.
-4. **Checks** run on wake, network change, sign-in, host exit and every 5 minutes (15 when
+4. **Checks** run on wake, network change, sign-in, host exit, when the phone's connection
+   closes, every minute while the paired phone is away, and otherwise every 5 minutes (15 when
    the phone has been idle for an hour): internet first, then a WebSocket probe of the
-   public URL. Two failed probes while the internet is up restart the host on the same
+   public URL. Two failed probes 10 s apart while the internet is up restart the host on the same
    tunnel and URL. Three failed repairs back off from 30 seconds to 5 minutes.
 5. **Sign-in expired:** Station reports `auth-required`. Run `weft signin`
    (`--github` for a GitHub account, `--device-code` for a code flow); Station rechecks at

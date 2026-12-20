@@ -27,6 +27,7 @@ import {
   stationPing,
   stationResume,
   stationStart,
+  stationWatch,
 } from "@aasis21/weft-shared";
 import { createStation } from "../../src/station/station.mjs";
 import { connectSessionToStation } from "../../src/session/stationClient.mjs";
@@ -78,6 +79,7 @@ function fakeNetwork(channelId) {
     return () => { transportStatus.delete(handler); stop(); };
   };
   let current = { status: STATION_STATUS.ONLINE, detail: null, since: Date.now() };
+  let address = { kind: "local", channelId };
   const handlers = new Set();
   const idle = [];
   return {
@@ -87,16 +89,35 @@ function fakeNetwork(channelId) {
     idle,
     failures,
     emitTransportStatus: (state) => { for (const handler of transportStatus) handler(state); },
+    phoneDisconnectHandlers: new Set(),
+    onPhoneDisconnect(handler) {
+      this.phoneDisconnectHandlers.add(handler);
+      return () => this.phoneDisconnectHandlers.delete(handler);
+    },
+    emitPhoneDisconnect() {
+      for (const handler of this.phoneDisconnectHandlers) handler();
+    },
     start: async () => transport.connect(),
     stop: async () => transport.close(),
-    descriptor: () => ({ kind: "local", channelId }),
+    descriptor: () => address,
+    setAddress(value) {
+      address = value;
+    },
     status: () => current,
     onStatus(handler) {
       handlers.add(handler);
       return () => handlers.delete(handler);
     },
-    check: async () => current,
+    checks: [],
+    async check(reason) {
+      this.checks.push(reason);
+      return current;
+    },
     setIdle: (value) => idle.push(value),
+    away: [],
+    setPhoneAway(value) {
+      this.away.push(value);
+    },
     signalWake() {},
     acknowledged: 0,
     acknowledgeNewEndpoint() {
@@ -139,7 +160,7 @@ const quietTerminal = () => ({
   stop: async () => {},
 });
 
-async function harness({ timing = {}, sessionsApi, launchSession, diagnoseLaunch, closeLaunchConsole, sessions = true, previousSessionIds = null, trust = {} } = {}) {
+async function harness({ timing = {}, sessionsApi, launchSession, diagnoseLaunch, closeLaunchConsole, sessions = true, previousSessionIds = null, trust = {}, startStatus = null } = {}) {
   const home = mkdtempSync(join(tmpdir(), "weft-station-"));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   const folder = join(home, "work");
@@ -150,6 +171,11 @@ async function harness({ timing = {}, sessionsApi, launchSession, diagnoseLaunch
   const channelId = `chan-${randomBytes(6).toString("hex")}`;
   const keyPair = await generateKeyPair();
   const network = fakeNetwork(channelId);
+  if (startStatus) {
+    // A transport still coming up, e.g. a new Dev Tunnel before its first host: no address yet.
+    network.setStatus(startStatus);
+    network.setAddress(null);
+  }
   const address = testPipeAddress(home);
   const secret = randomBytes(32).toString("hex");
   const station = createStation({
@@ -173,8 +199,8 @@ async function harness({ timing = {}, sessionsApi, launchSession, diagnoseLaunch
     timing: { sessionsDebounceMs: 20, policyDebounceMs: 20, startupHoldMs: 0, ...timing },
   });
   await network.start();
-  await station.start();
   cleanups.push(() => station.stop());
+  await station.start();
 
   const pipeOptions = { address, readSecret: () => secret, initialDelayMs: 20, maxDelayMs: 100 };
   const live = {};
@@ -276,7 +302,7 @@ test("a hidden or unknown session is never sent and phone requests to it are den
 });
 
 test("a silent phone is dropped: sessions detach and Station sends nothing while it is away", async () => {
-  const h = await harness({ timing: { silenceMs: 150 } });
+  const h = await harness({ timing: { silenceMs: 150, foregroundSilenceMs: 150 } });
   const phone = await helloPhone(h);
   await waitFor(() => h.sessions.s1.relay.binds === 1, "bound");
   await waitFor(() => h.sessions.s1.relay.detaches === 1 && h.sessions.s2.relay.detaches === 1, "sessions detached", 3000);
@@ -295,6 +321,61 @@ test("a silent phone is dropped: sessions detach and Station sends nothing while
   assert.deepEqual(snapshot.sessions.map((session) => session.sessionId).sort(), ["s1", "s2", "s4"]);
   assert.equal(snapshot.sessions.find((session) => session.sessionId === "s1").title, "renamed");
   await waitFor(() => h.sessions.s1.relay.binds === 2 && h.sessions.s4.relay.binds === 1, "sessions rebound");
+});
+
+test("a phone whose own connection closes is dropped at once: sessions detach and Station sends nothing", async () => {
+  const h = await harness();
+  const phone = await helloPhone(h);
+  await waitFor(() => h.sessions.s1.relay.binds === 1 && h.sessions.s2.relay.binds === 1, "bound");
+  await phone.transport.close();
+  h.network.emitPhoneDisconnect();
+  await waitFor(() => h.sessions.s1.relay.detaches === 1 && h.sessions.s2.relay.detaches === 1, "sessions detached", 500);
+  assert.equal(h.station.phoneConnected, false);
+  const sentWhileAway = h.network.sent.length;
+  h.sessions.s1.client.updateMeta({ title: "renamed while away" });
+  await sleep(100);
+  assert.equal(h.network.sent.length, sentWhileAway, "no channel frames once the phone's connection closed");
+
+  const again = await helloPhone(h, { keys: phone.keys });
+  assert.equal(again.frames(STATION_FRAME.SNAPSHOT)[0].sessions.find((session) => session.sessionId === "s1").title, "renamed while away");
+  await waitFor(() => h.sessions.s1.relay.binds === 2, "rebound after reconnect");
+});
+
+test("the network checks the tunnel often only while a paired phone is away within its lease", async () => {
+  const h = await harness({ sessions: false, timing: { leaseMs: 1_000 } });
+  assert.deepEqual(h.network.away, [], "no paired phone: normal cadence");
+  const phone = await helloPhone(h);
+  assert.deepEqual(h.network.away, [], "a connected phone: normal cadence");
+  await phone.transport.close();
+  h.network.emitPhoneDisconnect();
+  assert.deepEqual(h.network.away, [true]);
+  await waitFor(() => h.network.idle.includes(true), "lease expired", 3_000);
+  assert.deepEqual(h.network.away, [true, false], "an expired lease returns to the slow cadence");
+  await helloPhone(h, { keys: phone.keys });
+  h.network.emitPhoneDisconnect();
+  assert.deepEqual(h.network.away, [true, false, true]);
+  await helloPhone(h, { keys: phone.keys });
+  assert.deepEqual(h.network.away, [true, false, true, false], "back to normal once the phone reconnects");
+});
+
+test("a foreground phone that goes quiet is dropped after the short silence and the tunnel is checked at once; a background phone keeps the long one", async () => {
+  const h = await harness({ timing: { silenceMs: 1_200, foregroundSilenceMs: 150 } });
+  const phone = await helloPhone(h);
+  await waitFor(() => h.sessions.s1.relay.binds === 1, "bound");
+  const quietAt = Date.now();
+  await waitFor(() => h.sessions.s1.relay.detaches === 1 && h.sessions.s2.relay.detaches === 1, "sessions detached", 1_000);
+  assert.ok(Date.now() - quietAt < 1_000, "well before the background silence");
+  assert.equal(h.sessions.s1.client.state().phoneConnected, false);
+  assert.deepEqual(h.network.checks, ["phone-silent"]);
+  assert.deepEqual(h.network.away, [true], "the phone-away cadence starts");
+
+  const again = await helloPhone(h, { keys: phone.keys });
+  await again.channel.send(stationWatch({ foreground: false }));
+  await waitFor(() => h.sessions.s1.relay.binds === 2, "rebound");
+  await sleep(500);
+  assert.equal(h.station.phoneConnected, true, "a background phone is not dropped after the foreground silence");
+  await waitFor(() => !h.station.phoneConnected, "dropped after the background silence", 3_000);
+  assert.deepEqual(h.network.checks, ["phone-silent"], "no immediate check for a background phone");
 });
 
 test("a session whose process dies leaves the phone's list within a second", async () => {
@@ -321,6 +402,21 @@ test("a pipe hello with a wrong secret is refused", async () => {
   socket.write(`${JSON.stringify({ t: "hello", secret: "0".repeat(64), sessionId: "intruder", cwd: h.folder })}\n`);
   await closed;
   assert.equal(h.station.status().sessionList.length, 0);
+});
+
+test("Station starts before its new tunnel has an address and offers a pairing code once it has one", async () => {
+  const h = await harness({ sessions: false, startStatus: STATION_STATUS.STARTING });
+  assert.equal(h.station.pairingPayload, null);
+  const waiting = await requestStationControl("pairing", {}, { address: h.address, secret: h.secret });
+  assert.deepEqual([waiting.reason, waiting.payload], ["pair", null]);
+
+  h.network.setAddress({ kind: "local", channelId: h.channelId });
+  h.network.setStatus(STATION_STATUS.ONLINE);
+  const ready = await requestStationControl("pairing", {}, { address: h.address, secret: h.secret });
+  assert.equal(ready.payload.transport.kind, "local");
+  const phone = await helloPhone(h);
+  assert.equal(phone.frames(STATION_FRAME.SNAPSHOT).length, 1);
+  assert.equal(h.station.paired, true);
 });
 
 test("start launches Copilot in an allowed folder and binds the launch token to the session that dials in", async () => {
@@ -508,7 +604,7 @@ test("the startup hold ends after its time limit when the previous sessions are 
 test("a launch that connects while the phone is away still runs its prompt and is reported on return", async () => {
   let token;
   const h = await harness({
-    timing: { silenceMs: 300 },
+    timing: { silenceMs: 300, foregroundSilenceMs: 300 },
     launchSession: async (options) => {
       token = options.launchToken;
       return { ok: true, launchMarker: null };

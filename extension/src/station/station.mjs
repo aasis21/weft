@@ -93,7 +93,7 @@ const defaultLog = (event, fields = {}, level = "info") => appendStationLog(even
 /**
  * @param {object} options
  * @param {object} options.network - createStationNetwork() result: { transport, start, stop,
- *   descriptor(), status(), onStatus(fn), setIdle(idle), acknowledgeNewEndpoint?() }
+ *   descriptor(), status(), onStatus(fn), onPhoneDisconnect?(fn), setIdle(idle), setPhoneAway?(away), acknowledgeNewEndpoint?() }
  * @param {(event: string, fields?: object, level?: string) => void} [options.log]
  * @param {string} [options.baseDir] - Weft home (tests use a temporary one)
  * @param {{ channelId: string, keyPair: object, peerPublicKeyB64: string|null, peerEndpoint?: string|null }} [options.identity]
@@ -128,6 +128,7 @@ export function createStation({
   if (!network?.transport) throw new Error("Station: a network with a transport is required");
   const t = {
     silenceMs: STATION_TIMING.PHONE_SILENCE_MS,
+    foregroundSilenceMs: STATION_TIMING.PHONE_FOREGROUND_SILENCE_MS,
     leaseMs: STATION_TIMING.LEASE_MS,
     sessionsDebounceMs: STATION_TIMING.SESSIONS_DEBOUNCE_MS,
     diagnoseAfterMs: STATION_TIMING.LAUNCH_DIAGNOSE_AFTER_MS,
@@ -165,6 +166,8 @@ export function createStation({
   let started = false;
   let stopped = false;
   let networkStatusStop = null;
+  let phoneDisconnectStop = null;
+  let phoneAway = false;
   let keepAwakeUnsub = null;
 
   // The one phone binding.
@@ -186,9 +189,14 @@ export function createStation({
 
   const presence = createPhonePresence({
     silenceMs: t.silenceMs,
+    foregroundSilenceMs: t.foregroundSilenceMs,
     leaseMs: t.leaseMs,
-    onPresenceChange: (connected) => {
-      if (!connected) unbindPhone("silent");
+    onPresenceChange: (connected, reason) => {
+      if (!connected) {
+        unbindPhone(reason === "foreground-silent" ? "foreground-silent" : "silent");
+        // An open app that went quiet may have lost the tunnel: check it now, not at the next interval.
+        if (reason === "foreground-silent") void Promise.resolve(network.check?.("phone-silent")).catch(() => {});
+      }
       notifyChange();
     },
     onLeaseChange: (active) => {
@@ -266,10 +274,27 @@ export function createStation({
   });
 
   function notifyChange() {
+    syncPhoneAway();
     try {
       onChange();
     } catch {
       // observers are best-effort
+    }
+  }
+
+  /**
+   * A paired phone that is not connected while its lease is active may be failing to reach the
+   * tunnel; the network checks it more often meanwhile. No paired phone or an expired lease keeps
+   * the normal cadence.
+   */
+  function syncPhoneAway() {
+    const away = started && !stopped && Boolean(pairingGate?.claimedPeerPublicKeyB64) && !channel && presence.leaseActive;
+    if (away === phoneAway) return;
+    phoneAway = away;
+    try {
+      network.setPhoneAway?.(away);
+    } catch {
+      // the check cadence is an optimization
     }
   }
 
@@ -344,16 +369,19 @@ export function createStation({
   // ---- pairing ------------------------------------------------------------------------------------
 
   function rebuildPairingGrant() {
-    pairingPayload = buildPairingPayload({
+    const transport = network.descriptor();
+    // A new Dev Tunnel has no address until its first host is up: no pairing code until then
+    // (the trusted phone still connects); the next status change builds it.
+    pairingPayload = transport ? buildPairingPayload({
       channelId: pairing.channelId,
       publicKeyB64: pairing.keyPair.publicKeyB64,
-      transport: network.descriptor(),
+      transport,
       appVersion: resolveVersion(),
       expiresAt: Date.now() + pairingTtlMs,
-    });
+    }) : null;
     pairingGate = createPairingGate({
-      pairingToken: pairingPayload.token,
-      expiresAt: pairingPayload.expiresAt,
+      pairingToken: pairingPayload?.token,
+      expiresAt: pairingPayload?.expiresAt,
       trustedPeerPublicKeyB64: pairingGate?.claimedPeerPublicKeyB64 ?? pairing.trustedPeer ?? null,
     });
     schedulePairingGrantRefresh();
@@ -502,10 +530,12 @@ export function createStation({
     if (!frame) return;
     switch (frame.eventSubtype) {
       case STATION_FRAME.HELLO:
+        presence.setForeground(frame.foreground);
         // Waits for redialing sessions after a Station start; never blocks the receive order.
         void answerHello(bound, { force: true });
         return;
       case STATION_FRAME.WATCH:
+        presence.setForeground(frame.foreground);
         return;
       case STATION_FRAME.PING:
         await sendToPhone(stationPong(frame.id), { requireReady: false });
@@ -799,8 +829,8 @@ export function createStation({
     if (key === lastStatusKey) return;
     lastStatusKey = key;
     safeLog("station.status", { state: value.status });
-    // A replaced endpoint changes the QR; rebuild it for the next scan.
-    if (value.status === STATION_STATUS.NEEDS_NEW_QR && pairing.keyPair) rebuildPairingGrant();
+    // A replaced endpoint changes the QR, and a first address makes one possible; rebuild it for the next scan.
+    if ((value.status === STATION_STATUS.NEEDS_NEW_QR || !pairingPayload) && pairing.keyPair) rebuildPairingGrant();
     if (phoneReady) void sendToPhone(stationStatus(value.status, { detail: value.detail, since: value.since }));
     notifyChange();
   }
@@ -887,7 +917,9 @@ export function createStation({
     });
     networkStatusStop = network.onStatus?.(() => onNetworkStatus()) ?? null;
     // Station's own transport status is deliberately not watched here: a blip (e.g. a Supabase
-    // rejoin) leaves the phone's key valid. Only phone silence or a new handshake ends a binding.
+    // rejoin) leaves the phone's key valid. Only phone silence, the phone's own connection closing
+    // (Dev Tunnel relay) or a new handshake ends a binding.
+    phoneDisconnectStop = network.onPhoneDisconnect?.(() => unbindPhone("transport")) ?? null;
     startSessionsHold();
     rebuildPairingGrant();
     const listener = await listenForPeers({
@@ -921,6 +953,7 @@ export function createStation({
     pairingStop = null;
     policyWatch?.stop();
     networkStatusStop?.();
+    phoneDisconnectStop?.();
     try {
       keepAwakeUnsub?.();
     } catch {

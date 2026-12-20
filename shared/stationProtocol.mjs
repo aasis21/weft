@@ -73,6 +73,8 @@ export const STATION_TIMING = Object.freeze({
   PONG_TIMEOUT_MS: 10_000,
   // Station treats the phone as gone after this long without any frame (3 background pings).
   PHONE_SILENCE_MS: 360_000,
+  // ...or after this long when its last hello/watch said it was in the foreground (2 pings + 5 s).
+  PHONE_FOREGROUND_SILENCE_MS: 45_000,
   // Every phone frame extends the lease; a foreground app renews it with "watch".
   LEASE_MS: 60 * 60_000,
   WATCH_RENEW_MS: 5 * 60_000,

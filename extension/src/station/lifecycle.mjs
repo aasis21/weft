@@ -7,7 +7,7 @@
 // no time limit and IgnoreNew. The supervisor restarts the worker after ANY exit unless the stop
 // marker exists, with jittered backoff from 1 s to 30 s that resets after a 60 s healthy run.
 // `weft start` replaces a task or worker from another installation or version instead of
-// refusing, and removes the 0.2 relay task `Weft-relay-<hash>`.
+// refusing, and removes the 0.2 relay task `Weft-relay-<hash>` and that home's relay processes.
 // macOS (best effort): a LaunchAgent ~/Library/LaunchAgents/dev.weft.station.plist with RunAtLoad
 // and KeepAlive { SuccessfulExit = false }. Linux: a detached Node supervisor, no autostart.
 //
@@ -37,7 +37,9 @@ export const STATION_FAILURE_FILE = "station-failure.json";
 export const STATION_SUPERVISOR_FILE = "station-supervisor.json";
 export const STATION_LAUNCH_AGENT_LABEL = "dev.weft.station";
 const WORKER_ARGUMENTS = ["__background-worker", "station"];
-const LEGACY_RELAY_PROCESS_MARKERS = ["__background-worker relay", "relayServerProcess.mjs", "devtunnelHostWatchdog.mjs"];
+// The 0.2 relay worker carries its Weft home on the command line; its relay server, watchdog and
+// devtunnel host are found as its children, so another home's relay is never touched.
+const LEGACY_RELAY_WORKER_MARKER = "__background-worker relay";
 
 function homeHash(baseDir, platform) {
   const resolvedHome = resolve(baseDir);
@@ -192,7 +194,7 @@ function Remove-LegacyRelayTask {
     if ([string]$legacy.State -eq 'Running') { Stop-ScheduledTask -TaskName $legacyRelayTaskName -TaskPath '\\'; Wait-TaskStopped $legacyRelayTaskName }
     Unregister-ScheduledTask -TaskName $legacyRelayTaskName -TaskPath '\\' -Confirm:$false
   }
-  $legacyProcesses=Stop-WeftProcesses @(${LEGACY_RELAY_PROCESS_MARKERS.map(powerShellLiteral).join(",")}) $false
+  $legacyProcesses=Stop-WeftProcesses @(${powerShellLiteral(LEGACY_RELAY_WORKER_MARKER)}) $true
   return [bool]$legacy -or $legacyProcesses -gt 0
 }
 `;

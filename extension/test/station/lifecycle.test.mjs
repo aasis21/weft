@@ -64,11 +64,19 @@ describe("Windows scheduled task", () => {
     const legacyName = legacyRelayTaskName({ baseDir: "C:\\Users\\a\\.weft", platform: "win32" });
     assert.ok(script.includes(`$legacyRelayTaskName='${legacyName}'`));
     assert.match(script, /Unregister-ScheduledTask -TaskName \$legacyRelayTaskName/);
-    for (const marker of ["__background-worker relay", "relayServerProcess.mjs", "devtunnelHostWatchdog.mjs"]) assert.ok(script.includes(`'${marker}'`));
     assert.ok(script.indexOf("$legacyRelayRemoved=Remove-LegacyRelayTask") < script.indexOf("Register-ScheduledTask"));
     assert.doesNotMatch(script, /different installation or an earlier Weft version/);
     assert.match(script, /Stop-ScheduledTask -TaskName \$taskName[\s\S]*\$outcome='restarted'[\s\S]*Register-ScheduledTask/);
     assert.match(script, /Stop-WeftProcesses @\('__background-worker station'\) \$true/);
+  });
+
+  test("the 0.2 relay cleanup stops only this Weft home's relay worker and its children, never another home's", () => {
+    for (const operation of ["start", "stop"]) {
+      const script = stationTaskScript(operation, { baseDir: "C:\\Users\\a\\.weft", cliPath: "C:\\Weft\\weft.mjs" });
+      assert.ok(script.includes("Stop-WeftProcesses @('__background-worker relay') $true"), operation);
+      assert.doesNotMatch(script, /Stop-WeftProcesses @\([^)]*\) \$false/, `${operation} never stops Weft processes of any home`);
+      assertPowerShellParses(script);
+    }
   });
 
   test("the task action is the hidden supervisor running the Station worker", () => {

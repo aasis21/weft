@@ -165,16 +165,18 @@ describe("Dev Tunnels CLI helpers", () => {
     assert.equal(selectTunnelBaseUrl(output, 63003), null);
   });
 
-  test("stray host selection finds other hosts of this tunnel and orphaned hosts, never unrelated processes", () => {
+  test("stray host cleanup selects only hosts of this Weft home's tunnel, never another tunnel's or an orphaned host", () => {
     const processes = [
       { pid: 10, ppid: 1, commandLine: "C:\\x\\devtunnel.exe host tunnel-a" },
       { pid: 11, ppid: 99, commandLine: "C:\\x\\devtunnel.exe host other-tunnel" },
-      { pid: 12, ppid: 10, commandLine: "C:\\x\\devtunnel.exe host other-tunnel" },
-      { pid: 13, ppid: 99, commandLine: "node server.mjs host" },
+      { pid: 12, ppid: 10, commandLine: "C:\\x\\devtunnel.exe host tunnel-a2" },
+      { pid: 13, ppid: 99, commandLine: "node server.mjs host tunnel-a" },
+      { pid: 14, ppid: 5, commandLine: "\"C:\\x\\devtunnel.exe\" host \"tunnel-a\"" },
     ];
-    const selected = selectStrayTunnelHosts(processes, { tunnelId: "tunnel-a", platform: "win32" }).map((entry) => entry.pid);
-    assert.deepEqual(selected, [10, 11]);
-    assert.deepEqual(selectStrayTunnelHosts(processes, { tunnelId: "tunnel-a", keepPid: 10, platform: "win32" }).map((entry) => entry.pid), [11]);
+    const selected = (options) => selectStrayTunnelHosts(processes, options).map((entry) => entry.pid);
+    assert.deepEqual(selected({ tunnelId: "tunnel-a" }), [10, 14]);
+    assert.deepEqual(selected({ tunnelId: "tunnel-a", keepPid: 10 }), [14]);
+    assert.deepEqual(selected({ tunnelId: null }), [], "without a tunnel id nothing is stopped");
   });
 
   test("host failures are classified from stderr", () => {
@@ -354,6 +356,29 @@ describe("Dev Tunnel manager", () => {
     assert.deepEqual(clock.pending(), []);
   });
 
+  test("checks every minute while a paired phone is away, so a dead tunnel is repaired about 10 s after the next check", async () => {
+    const { tunnel, service, clock } = createTunnelHarness();
+    await tunnel.start();
+    tunnel.setPhoneAway(true);
+    assert.deepEqual(clock.pending(), [TUNNEL_TIMING.phoneAwayCheckMs]);
+    service.hosts[0].healthy = false;
+    await clock.advance(TUNNEL_TIMING.phoneAwayCheckMs);
+    assert.deepEqual(clock.pending(), [TUNNEL_TIMING.confirmFailureMs], "the confirmation probe follows 10 s later");
+    tunnel.setPhoneAway(false);
+    assert.deepEqual(clock.pending(), [TUNNEL_TIMING.confirmFailureMs], "a cadence change keeps the pending confirmation");
+    tunnel.setPhoneAway(true);
+    await clock.advance(TUNNEL_TIMING.confirmFailureMs);
+    assert.equal(service.hosts.length, 2, "restarted on the second failed probe");
+    assert.equal(tunnel.state(), TUNNEL_STATE.HOSTING);
+    assert.deepEqual(clock.pending(), [TUNNEL_TIMING.phoneAwayCheckMs]);
+    tunnel.setPhoneAway(false);
+    assert.deepEqual(clock.pending(), [TUNNEL_TIMING.healthyCheckMs], "a connected phone's traffic proves the tunnel");
+    tunnel.setPhoneAway(true);
+    tunnel.setIdle(true);
+    assert.deepEqual(clock.pending(), [TUNNEL_TIMING.idleCheckMs], "an expired lease keeps the slow cadence");
+    await tunnel.stop();
+  });
+
   test("concurrent check requests share one run plus one follow-up", async () => {
     const { tunnel, service } = createTunnelHarness();
     await tunnel.start();
@@ -418,6 +443,33 @@ describe("relay hub", () => {
     assert.equal(hub.roomSize("room-1"), 2);
     await Promise.all([phone.close(), stranger.close()]);
     await hub.close();
+  });
+
+  test("tells Station when the last phone socket in its room closes, not when another room's does", async () => {
+    const hub = createRelayHub({ pingIntervalMs: 0 });
+    const station = createRelayTransport({ socket: hub.connectLocalPeer("room-1"), channelId: "room-1" });
+    const port = await hub.listen(0);
+    let gone = 0;
+    hub.onRemotePeersGone("room-1", () => { gone += 1; });
+    const open = async (room) => {
+      const socket = openPhoneSocket(port, room);
+      await new Promise((resolve) => socket.once("open", resolve));
+      return socket;
+    };
+    const close = (socket) => new Promise((resolve) => { socket.once("close", resolve); socket.close(); });
+    const [old, current, stranger] = await Promise.all([open("room-1"), open("room-1"), open("room-2")]);
+    try {
+      await close(old);
+      await close(stranger);
+      await flush();
+      assert.equal(gone, 0, "another phone socket is still in the room");
+      await close(current);
+      for (let waited = 0; gone === 0 && waited < 2_000; waited += 10) await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.equal(gone, 1);
+    } finally {
+      await station.close();
+      await hub.close();
+    }
   });
 
   test("closes a connection that names no channel", async () => {
@@ -518,6 +570,7 @@ describe("createStationNetwork", () => {
       stop: async () => {},
       check: async (reason) => { fake.checks.push(reason); },
       setIdle: (idle) => { fake.idle = idle; },
+      setPhoneAway: (away) => { fake.away = away; },
       acknowledgeNewEndpoint: () => { fake.acknowledged += 1; },
       url: () => "wss://tunnel-4000.usw2.devtunnels.ms",
       state: () => "hosting",
@@ -560,7 +613,11 @@ describe("createStationNetwork", () => {
     const received = new Promise((resolve) => network.transport.subscribe("msg", resolve));
     await phone.publish("msg", { ts: 7 });
     assert.deepEqual(await received, { ts: 7 });
+    network.setPhoneAway(true);
+    assert.equal(tunnelHost.away, true);
     await phone.close();
+    for (let waited = 0; !tunnelHost.checks.includes("phone-disconnected") && waited < 2_000; waited += 10) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(tunnelHost.checks, ["wake", "transport-error", "phone-disconnected"], "the phone's connection closing checks the tunnel at once");
     await network.stop();
     assert.equal(readRegistry(DEVTUNNEL_REGISTRY_FILE, { baseDir }).relayPort, persistedPort);
   }));

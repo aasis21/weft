@@ -30,17 +30,20 @@ there is nothing per session to repair.
 
 A 10-second timer detects sleep (a gap over 60 s) and network changes (a different set
 of local addresses). Either one, a transport error, or the tunnel host exiting triggers
-one coalesced check. While healthy, Station also checks every 5 minutes (15 minutes when
-the phone lease has expired).
+one coalesced check, and so does the phone's connection to the relay closing or a
+foreground phone going silent for 45 s. While
+healthy, Station also checks every minute while a paired phone is away within its lease,
+every 5 minutes while the phone is connected or none is paired, and every 15 minutes once
+the phone lease has expired.
 
 Dev Tunnel check order (`extension/src/station/devTunnelHost.mjs`):
 
 1. **Internet:** HTTPS to the Dev Tunnels service (5 s). No answer ⇒ `waiting-network`,
    rechecked every 30 s and on the next wake or network change.
 2. **Public tunnel:** a WebSocket probe to the tunnel URL (10 s).
-3. **Two failed probes in a row while the internet is up** ⇒ restart `devtunnel host` on
-   the same tunnel and URL (`tunnel-repairing`). This fixes the case where a stale host
-   left the laptop unreachable for 54 hours.
+3. **Two failed probes in a row (10 s apart) while the internet is up** ⇒ restart
+   `devtunnel host` on the same tunnel and URL (`tunnel-repairing`). This fixes the case
+   where a stale host left the laptop unreachable for 54 hours.
 4. **Host exited** ⇒ restart it immediately.
 5. **Signed out of Dev Tunnels** ⇒ `auth-required` until `weft signin`; Station also
    rechecks every 2 minutes.
@@ -71,8 +74,9 @@ Control Center, and sends changes to the connected phone.
 
 - One encrypted channel per laptop carries every session. The phone sends a heartbeat
   every 20 s in the foreground and every 120 s in the background and reconnects when a
-  reply does not arrive within 10 s. Station treats the phone as gone after 6 minutes
-  without any frame.
+  reply does not arrive within 10 s. Station treats the phone as gone when its connection to
+  the Dev Tunnel relay closes, after 45 s without any frame while the app is in the
+  foreground (and then checks the tunnel at once), or after 6 minutes without any frame.
 - Each phone frame extends a 60-minute lease. When it expires, Station slows its tunnel
   checks; a new frame wakes it again.
 - While no phone is connected, sessions send nothing. Each session keeps writing its

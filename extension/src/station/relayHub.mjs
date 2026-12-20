@@ -54,6 +54,7 @@ function createInProcessPeer({ onSend, onClose }) {
 export function createRelayHub({ host = "127.0.0.1", createServer = (options) => new WebSocketServer(options),
   pingIntervalMs = PEER_PING_INTERVAL_MS } = {}) {
   const rooms = new Map();
+  const peersGoneHandlers = new Map();
   let server = null;
   let pingTimer = null;
 
@@ -80,6 +81,7 @@ export function createRelayHub({ host = "127.0.0.1", createServer = (options) =>
       return;
     }
     const member = {
+      remote: true,
       deliver(data, isBinary) {
         if (socket.readyState === OPEN) socket.send(data, { binary: Boolean(isBinary) });
       },
@@ -96,7 +98,13 @@ export function createRelayHub({ host = "127.0.0.1", createServer = (options) =>
       alive = true;
       forward(channelId, member, isBinary ? data : data.toString("utf8"), isBinary);
     });
-    socket.on("close", () => leave(channelId, member));
+    socket.on("close", () => {
+      leave(channelId, member);
+      if ([...(rooms.get(channelId) ?? [])].some((other) => other.remote)) return;
+      for (const handler of [...(peersGoneHandlers.get(channelId) ?? [])]) {
+        try { handler(); } catch { /* One faulty listener must not stop the others. */ }
+      }
+    });
     socket.on("error", () => { /* "close" follows and removes the member. */ });
   }
 
@@ -146,6 +154,12 @@ export function createRelayHub({ host = "127.0.0.1", createServer = (options) =>
     },
     roomSize(channelId) {
       return rooms.get(channelId)?.size ?? 0;
+    },
+    /** `handler()` runs when the last WebSocket peer (the phone) leaves `channelId`'s room. */
+    onRemotePeersGone(channelId, handler) {
+      if (!peersGoneHandlers.has(channelId)) peersGoneHandlers.set(channelId, new Set());
+      peersGoneHandlers.get(channelId).add(handler);
+      return () => peersGoneHandlers.get(channelId)?.delete(handler);
     },
     async close() {
       clearInterval(pingTimer);

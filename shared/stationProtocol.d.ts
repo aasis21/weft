@@ -56,6 +56,7 @@ export declare const STATION_TIMING: {
   readonly PING_BACKGROUND_MS: number;
   readonly PONG_TIMEOUT_MS: number;
   readonly PHONE_SILENCE_MS: number;
+  readonly PHONE_FOREGROUND_SILENCE_MS: number;
   readonly LEASE_MS: number;
   readonly WATCH_RENEW_MS: number;
   readonly RECONNECT_MAX_FOREGROUND_MS: number;

@@ -248,15 +248,15 @@ function isDevTunnelHostCommand(commandLine) {
 }
 
 /**
- * `devtunnel host` processes Station must not leave running: any host of `tunnelId` other than
- * `keepPid` (a previous Station or a 0.2 relay), and any host whose parent has exited.
+ * `devtunnel host` processes of THIS Weft home's tunnel that Station must not leave running (a
+ * previous Station or a 0.2 relay): those whose command line names `tunnelId` as a whole
+ * argument, other than `keepPid`. Hosts of any other tunnel are never selected.
  */
-export function selectStrayTunnelHosts(processes, { tunnelId = null, keepPid = null, platform = process.platform } = {}) {
-  const byPid = new Map(processes.map((entry) => [entry.pid, entry]));
+export function selectStrayTunnelHosts(processes, { tunnelId = null, keepPid = null } = {}) {
+  if (typeof tunnelId !== "string" || !tunnelId) return [];
   return processes.filter((entry) => {
     if (!Number.isSafeInteger(entry.pid) || entry.pid <= 0 || entry.pid === keepPid) return false;
     if (!isDevTunnelHostCommand(entry.commandLine)) return false;
-    if (tunnelId && entry.commandLine.includes(tunnelId)) return true;
-    return platform === "win32" ? Boolean(entry.ppid) && !byPid.has(entry.ppid) : entry.ppid === 1;
+    return String(entry.commandLine).split(/[\s"']+/).includes(tunnelId);
   });
 }

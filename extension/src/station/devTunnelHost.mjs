@@ -10,8 +10,11 @@
 //                          └─ tunnel missing → recreate → needs-new-qr
 //
 // A check confirms internet first, then the public tunnel. Two failed public probes in a row
-// while the internet is up restart the host on the same tunnel and URL; that is the fix for the
-// 54-hour outage, where an unreachable tunnel was treated as "offline" forever.
+// (10 s apart) while the internet is up restart the host on the same tunnel and URL; that is the
+// fix for the 54-hour outage, where an unreachable tunnel was treated as "offline" forever.
+// Checks run every 5 minutes (15 when the lease is idle), every minute while a paired phone is
+// away within its lease, and at once when the phone's relay connection closes (network.mjs) or a
+// foreground phone goes silent (station.mjs).
 import WebSocket from "ws";
 import { STATION_STATUS } from "@aasis21/weft-shared";
 import {
@@ -36,6 +39,7 @@ export const TUNNEL_STATE = Object.freeze({
 export const TUNNEL_TIMING = Object.freeze({
   healthyCheckMs: 5 * 60_000,
   idleCheckMs: 15 * 60_000,
+  phoneAwayCheckMs: 60_000,
   confirmFailureMs: 10_000,
   repairRetryMs: 5_000,
   waitingNetworkPollMs: 30_000,
@@ -228,6 +232,7 @@ export function createDevTunnelHost({
   let url = null;
   let host = null;
   let idle = false;
+  let phoneAway = false;
   let stopping = true;
   let endpointReplaced = false;
   let failedProbes = 0;
@@ -262,7 +267,14 @@ export function createDevTunnelHost({
   function scheduleRoutineCheck() {
     if (state === TUNNEL_STATE.WAITING_NETWORK) schedule(timing.waitingNetworkPollMs, "network-poll");
     else if (state === TUNNEL_STATE.AUTH_REQUIRED) schedule(timing.authPollMs, "auth-poll");
-    else schedule(idle ? timing.idleCheckMs : timing.healthyCheckMs, "periodic");
+    else if (idle) schedule(timing.idleCheckMs, "periodic");
+    // A paired phone that is not connected may be failing to reach the tunnel: check it often.
+    else schedule(phoneAway ? timing.phoneAwayCheckMs : timing.healthyCheckMs, "periodic");
+  }
+
+  /** A cadence change while healthy; a pending confirmation probe or repair keeps its timer. */
+  function rescheduleRoutineCheck() {
+    if (!stopping && !running && failedProbes === 0 && [TUNNEL_STATE.HOSTING, TUNNEL_STATE.NEEDS_NEW_QR].includes(state)) scheduleRoutineCheck();
   }
 
   async function stopHost() {
@@ -460,7 +472,14 @@ export function createDevTunnelHost({
       const next = Boolean(value);
       if (next === idle) return;
       idle = next;
-      if (!stopping && !running && [TUNNEL_STATE.HOSTING, TUNNEL_STATE.NEEDS_NEW_QR].includes(state)) scheduleRoutineCheck();
+      rescheduleRoutineCheck();
+    },
+    /** A paired phone is away (not connected) while its lease is active: check every minute. */
+    setPhoneAway(value) {
+      const next = Boolean(value);
+      if (next === phoneAway) return;
+      phoneAway = next;
+      rescheduleRoutineCheck();
     },
     acknowledgeNewEndpoint() {
       endpointReplaced = false;
