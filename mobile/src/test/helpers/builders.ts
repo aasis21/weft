@@ -41,16 +41,6 @@ export {
   stateSnapshot,
   projectListRequest,
   projectList,
-  lifecycleStatus,
-  lifecycleStatusRequest,
-  takeoverConfirm,
-  lifecycleCancel,
-  openSession,
-  linkReady,
-  sessionHealthRequest,
-  sessionHealthMsg,
-  endpointUpdate,
-  updateRequired,
   sessionListRequest,
   sessionList,
   forgetDevice,
@@ -58,14 +48,15 @@ export {
   deviceMonitorStart,
   deviceMonitorStop,
   deviceSnapshot,
-  sessionOffers,
-  sessionClaimed,
   voiceMode,
+  sessionStatus,
+  catchUpPage,
+  watchRequest,
   isValidEnvelope,
 } from '@aasis21/weft-shared';
 
-import { EVENT_TYPE, channelUp as realChannelUp, history, recentTurns as realRecentTurns } from '@aasis21/weft-shared';
-import type { ChannelUp, EnvelopeBase, EventEnvelope, History, HistoryItem, RecentTurnItem, RecentTurns } from '@aasis21/weft-shared';
+import { channelUp as realChannelUp, history, recentTurns as realRecentTurns } from '@aasis21/weft-shared';
+import type { ChannelUp, EnvelopeBase, History, HistoryItem, RecentTurnItem, RecentTurns } from '@aasis21/weft-shared';
 
 /** Identity/ordering fields a test may want to pin on an inbound envelope (as the wire would carry). */
 export interface StampFields {
@@ -88,23 +79,6 @@ export function stamp<T extends EnvelopeBase>(envelope: T, fields: StampFields):
  */
 export function channelUp(channelId: string, sessionId?: string, cwd?: string, title?: string): ChannelUp {
   return stamp(realChannelUp(cwd, title), { channelId, sessionId });
-}
-
-/** A protocol v3 `channel_up` that opens link generation `linkGeneration` (gated on `link_ready`). */
-export function linkedChannelUp(
-  channelId: string,
-  sessionId: string,
-  linkGeneration: number,
-  cwd?: string,
-  title?: string,
-): ChannelUp {
-  return stamp(realChannelUp(cwd, title, undefined, linkGeneration), { channelId, sessionId });
-}
-
-/** A control message only a pre-v3 peer sends (v3 has no builder for it), for update-required tests. */
-export function preV3Control(eventSubtype: string, msg: Record<string, unknown>): EventEnvelope {
-  // Not a member of the v3 EventEnvelope union, which is the point: the phone must still cope with it.
-  return { eventType: EVENT_TYPE.CONTROL, eventSubtype, msg, ts: Date.now() } as unknown as EventEnvelope;
 }
 
 /** Build a single backfill HistoryItem. */

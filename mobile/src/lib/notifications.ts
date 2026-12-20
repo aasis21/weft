@@ -151,87 +151,58 @@ function buzz(): void {
   }
 }
 
-/**
- * Alert the user that Copilot is waiting on an approval. Always buzzes; raises an OS
- * notification only when the app is backgrounded (in the foreground the ApprovalCard is
- * already on screen, so a banner would just be noise).
- */
+/** Buzz, and raise an OS notification only when the app is backgrounded. */
+async function alertUser(alertId: string, title: string, body: string, tag: string): Promise<void> {
+  buzz();
+  if (!appIsHidden()) return;
+  if ((await notificationPermission()) !== 'granted') return;
+  try {
+    if (isNative()) {
+      const plugin = await loadNative();
+      await plugin?.schedule({
+        notifications: [
+          { id: notificationIdFor(alertId), channelId: APPROVAL_CHANNEL, title, body, extra: { requestId: alertId } },
+        ],
+      });
+    } else if (typeof Notification !== 'undefined') {
+      const note = new Notification(title, { body, tag });
+      note.onclick = () => {
+        try {
+          window.focus();
+        } catch {
+          /* ignore */
+        }
+        note.close();
+      };
+    }
+  } catch {
+    /* best-effort: a failed alert must never break the live stream */
+  }
+}
+
+/** Copilot is waiting on an approval (the request arrived in full). */
 export async function notifyApprovalRequest(req: ApprovalRequestMsg): Promise<void> {
-  buzz();
-  if (!appIsHidden()) return;
-  if ((await notificationPermission()) !== 'granted') return;
   const { title, body } = approvalNotification(req);
-  try {
-    if (isNative()) {
-      const plugin = await loadNative();
-      await plugin?.schedule({
-        notifications: [
-          {
-            id: notificationIdFor(req.requestId),
-            channelId: APPROVAL_CHANNEL,
-            title,
-            body,
-            extra: { requestId: req.requestId },
-          },
-        ],
-      });
-    } else if (typeof Notification !== 'undefined') {
-      const note = new Notification(title, { body, tag: `weft-approval-${req.requestId}` });
-      note.onclick = () => {
-        try {
-          window.focus();
-        } catch {
-          /* ignore */
-        }
-        note.close();
-      };
-    }
-  } catch {
-    /* best-effort: a failed alert must never break the live stream */
-  }
+  await alertUser(req.requestId, title, body, `weft-approval-${req.requestId}`);
+}
+
+/** Copilot is asking a question. Generic copy: no question text or field values. */
+export async function notifyElicitationRequest(req: ElicitationRequestMsg): Promise<void> {
+  await alertUser(req.requestId, 'Copilot has a question', 'Open Weft to answer.', `weft-elicit-${req.requestId}`);
 }
 
 /**
- * Alert the user that Copilot is asking a question (ask_user / elicitation). Same "come look"
- * nudge as approvals — buzz always, OS banner only when backgrounded. Privacy: the banner is
- * generic (no question text or field values); the form itself travels E2E-encrypted.
+ * A session not on screen now waits on the user; only its pending counts arrived, so the copy is
+ * generic. This is also where future push deliveries should land.
  */
-export async function notifyElicitationRequest(req: ElicitationRequestMsg): Promise<void> {
-  buzz();
-  if (!appIsHidden()) return;
-  if ((await notificationPermission()) !== 'granted') return;
-  const title = 'Copilot has a question';
-  const body = 'Open Weft to answer.';
-  try {
-    if (isNative()) {
-      const plugin = await loadNative();
-      await plugin?.schedule({
-        notifications: [
-          {
-            id: notificationIdFor(req.requestId),
-            channelId: APPROVAL_CHANNEL,
-            title,
-            body,
-            extra: { requestId: req.requestId },
-          },
-        ],
-      });
-    } else if (typeof Notification !== 'undefined') {
-      const note = new Notification(title, { body, tag: `weft-elicit-${req.requestId}` });
-      note.onclick = () => {
-        try {
-          window.focus();
-        } catch {
-          /* ignore */
-        }
-        note.close();
-      };
-    }
-  } catch {
-    /* best-effort: a failed alert must never break the live stream */
-  }
+export async function notifyWaitingOnYou(kind: 'approval' | 'question', alertId: string): Promise<void> {
+  await alertUser(
+    alertId,
+    kind === 'approval' ? 'Copilot needs your approval' : 'Copilot has a question',
+    'Open Weft to respond.',
+    `weft-waiting-${alertId}`,
+  );
 }
-
 /** Lower-priority heads-up that the bound session ended while you were away. */
 export async function notifySessionEnded(reason?: string): Promise<void> {
   if (!appIsHidden()) return;

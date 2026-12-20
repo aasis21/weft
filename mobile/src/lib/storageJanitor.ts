@@ -1,4 +1,5 @@
 import { Capacitor } from '@capacitor/core';
+import { Preferences } from '@capacitor/preferences';
 import { preferencesStorage } from '@/services/persistence/preferencesStorage';
 import { compactTranscript } from './transcripts';
 
@@ -7,23 +8,20 @@ import { compactTranscript } from './transcripts';
 // On the web/PWA build there is no native Preferences backend, so EVERYTHING the app persists
 // (session list, pairing, transcripts, debug event logs) lands in the browser's localStorage,
 // which Chrome caps at ~5 MB per origin. When that cap is hit, `localStorage.setItem` throws
-// `QuotaExceededError` and the write is silently lost — most painfully the session-list write
-// (`weft.sessions.v1`), which made freshly-created chats vanish on refresh (they only lived in the
-// in-memory store).
+// `QuotaExceededError` and the write is silently lost — most painfully the session-list write,
+// which made freshly-created chats vanish on refresh (they only lived in the in-memory store).
 //
 // This module frees space WITHOUT ever losing what matters. It only evicts the two heavy,
-// fully-regenerable stores — per-channel transcripts (`weft.transcript.v1.*`) and per-channel debug
-// event logs (`weft.eventlog.v1.*`). Both are re-hydrated from the laptop on reconnect (recent-turns
-// replay), so dropping them costs nothing durable. The PRECIOUS keys below — the session list, the
+// fully-regenerable stores — per-session transcripts (`weft.transcript.v2.*`) and per-channel debug
+// event logs (`weft.eventlog.v2.*`). Transcripts are re-hydrated from the laptop on reconnect
+// (catch-up), so dropping them costs nothing durable. The PRECIOUS keys below — the session list, the
 // pairing/device material that IS the connection, and small settings — are never touched.
 
 /** Keys that carry the session list, pairing/connection material, and settings. NEVER evicted. */
 const PRECIOUS_KEYS: ReadonlySet<string> = new Set([
-  'weft.sessions.v1',
-  'weft.pairing.v1',
+  'weft.sessions.v2',
   'weft.devices.v1',
-  'weft.pendingOperations.v1',
-  'weft.sessionAccess.v1',
+  'weft.storageSchema',
   'weft.settings.v1',
   'weft.deviceId.v1',
   'weft.debugMode.v1',
@@ -31,8 +29,20 @@ const PRECIOUS_KEYS: ReadonlySet<string> = new Set([
   'weft.alertsPrompt.v1',
 ]);
 
-const TRANSCRIPT_PREFIX = 'weft.transcript.v1.';
-const EVENTLOG_PREFIX = 'weft.eventlog.v1.';
+const SCHEMA_KEY = 'weft.storageSchema';
+/** 3 = Weft 0.3: sessions are streams of a paired laptop's Station, keyed by laptop + session id. */
+export const STORAGE_SCHEMA_VERSION = 3;
+/** Per-session pairings, launch records and transcripts of the 0.2 session links. */
+const RETIRED_KEYS: ReadonlySet<string> = new Set([
+  'weft.sessions.v1',
+  'weft.pairing.v1',
+  'weft.pendingOperations.v1',
+  'weft.sessionAccess.v1',
+]);
+const RETIRED_PREFIXES = ['weft.transcript.v1.', 'weft.eventlog.v1.'];
+
+const TRANSCRIPT_PREFIX = 'weft.transcript.v2.';
+const EVENTLOG_PREFIX = 'weft.eventlog.v2.';
 const PREFERENCES_PREFIX = 'CapacitorStorage.';
 
 /** Soft target for total localStorage usage, measured in UTF-16 code units (what the browser caps).
@@ -285,4 +295,36 @@ export async function sweepStorage(opts: {
   }
 
   return { evicted, compacted, freedChars };
+}
+
+async function persistedKeys(): Promise<string[]> {
+  const keys = new Set<string>();
+  try {
+    for (const key of (await Preferences.keys()).keys) keys.add(key);
+  } catch {
+    // No native Preferences backend; the localStorage scan below covers the web build.
+  }
+  const store = ls();
+  if (store) {
+    for (let i = 0; i < store.length; i++) {
+      const key = store.key(i);
+      if (key) keys.add(key.startsWith(PREFERENCES_PREFIX) ? key.slice(PREFERENCES_PREFIX.length) : key);
+    }
+  }
+  return [...keys];
+}
+
+/**
+ * Bring persisted data up to {@link STORAGE_SCHEMA_VERSION}. Upgrading from 0.2 wipes per-session
+ * pairings, launch records, transcripts and event logs: 0.3 sessions belong to a paired laptop and
+ * are re-listed by its Station. Paired laptops and settings are kept. Returns how many keys it removed.
+ */
+export async function migrateStorageSchema(): Promise<number> {
+  const stored = Number(await preferencesStorage.getItem(SCHEMA_KEY).catch(() => null));
+  if (Number.isFinite(stored) && stored >= STORAGE_SCHEMA_VERSION) return 0;
+  const retired = (await persistedKeys()).filter((key) =>
+    RETIRED_KEYS.has(key) || RETIRED_PREFIXES.some((prefix) => key.startsWith(prefix)));
+  for (const key of retired) await preferencesStorage.removeItem(key).catch(() => {});
+  await preferencesStorage.setItem(SCHEMA_KEY, String(STORAGE_SCHEMA_VERSION));
+  return retired.length;
 }

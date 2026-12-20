@@ -27,6 +27,7 @@ vi.mock('@aasis21/weft-shared', () => ({
   createLocalTransport: vi.fn(() => ({ close: shared.close })),
   createSupabaseTransport: vi.fn(),
   createRelayTransport: vi.fn(),
+  importKeyPair: vi.fn(),
   generateKeyPair: vi.fn(() =>
     Promise.resolve({
       privateKey: {} as CryptoKey,
@@ -44,7 +45,7 @@ vi.mock('@aasis21/weft-shared', () => ({
   sayHello: vi.fn(() => Promise.resolve({ key: {} as CryptoKey })),
 }));
 
-describe('pairSession', () => {
+describe('pairStation', () => {
   beforeEach(() => {
     shared.close.mockResolvedValue(undefined);
     shared.connect.mockRejectedValue(new Error('connect failed'));
@@ -52,7 +53,7 @@ describe('pairSession', () => {
   });
 
   it('closes the transport when client construction fails', async () => {
-    const { pairSession } = await import('../weftClient');
+    const { pairStation } = await import('../weftClient');
     const transport = {
       connect: vi.fn(),
       publish: vi.fn(),
@@ -60,7 +61,7 @@ describe('pairSession', () => {
       close: shared.close,
     };
 
-    await expect(pairSession('{"v":1}', { transport })).rejects.toThrow('connect failed');
+    await expect(pairStation('{"v":1}', { transport })).rejects.toThrow('connect failed');
 
     expect(shared.close).toHaveBeenCalledTimes(1);
     const { sayHello } = await import('@aasis21/weft-shared');
@@ -70,24 +71,24 @@ describe('pairSession', () => {
   });
 
   it('rejects an expired first-use QR before opening a transport', async () => {
-    const { pairSession } = await import('../weftClient');
+    const { pairStation } = await import('../weftClient');
     const { parsePairingPayload, sayHello } = await import('@aasis21/weft-shared');
     vi.mocked(parsePairingPayload).mockReturnValueOnce({
       pairVersion: 2,
       channelId: 'expired-channel',
       publicKeyB64: 'laptop-public-key',
-      kind: 'session',
+      kind: 'listener',
       transport: { kind: 'local' },
       pairingToken: 'expired-token',
       expiresAt: Date.now() - 1,
     });
 
-    await expect(pairSession('expired')).rejects.toThrow(/expired/i);
+    await expect(pairStation('expired')).rejects.toThrow(/expired/i);
     expect(sayHello).not.toHaveBeenCalled();
   });
 });
 
-describe('connectDevice', () => {
+describe('connectStation', () => {
   beforeEach(async () => {
     shared.close.mockResolvedValue(undefined);
     shared.connect.mockResolvedValue(undefined);
@@ -106,7 +107,7 @@ describe('connectDevice', () => {
   });
 
   it('reuses the stored keypair and completes an authenticated reconnect handshake', async () => {
-    const { connectDevice } = await import('../weftClient');
+    const { connectStation } = await import('../weftClient');
     const { sayHello, generateKeyPair } = await import('@aasis21/weft-shared');
     const transport = {
       connect: vi.fn(),
@@ -115,21 +116,19 @@ describe('connectDevice', () => {
       close: shared.close,
     };
 
-    await connectDevice(
+    await connectStation(
       {
         channelId: 'channel-1',
         pairVersion: 2,
-        peerPublicKeyB64: 'laptop-public-key',
+        pub: 'laptop-public-key',
         publicKeyB64: 'my-stored-phone-key',
         privateKeyJwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y', d: 'd' } as JsonWebKey,
-        deviceId: 'device-1',
         transport: { kind: 'local' },
       },
       { transport },
     );
 
-    // The listener's boundPeerPub lock (station.mjs) requires the SAME phone public key across
-    // reconnects — a fresh keypair here would make this look like "a different phone".
+    // Station trusts one phone key: a fresh keypair here would look like a different phone.
     expect(generateKeyPair).not.toHaveBeenCalled();
     expect(sayHello).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -142,11 +141,11 @@ describe('connectDevice', () => {
   });
 });
 
-describe('pairWithPublicKey with a devtunnel transport descriptor', () => {
+describe('pairStation with a devtunnel transport descriptor', () => {
   beforeEach(async () => {
     shared.close.mockResolvedValue(undefined);
     // sayHello is mocked at module scope to resolve, so let it reject early via SecureChannel
-    // connect instead — same "closes the transport on failure" shape as the pairSession test.
+    // connect instead — same "closes the transport on failure" shape as the test above.
     shared.connect.mockRejectedValue(new Error('connect failed'));
     vi.spyOn(crypto.subtle, 'exportKey').mockResolvedValue({} as JsonWebKey);
     const { SecureChannel } = await import('@aasis21/weft-shared');
@@ -163,8 +162,8 @@ describe('pairWithPublicKey with a devtunnel transport descriptor', () => {
   });
 
   it('builds a WebSocket from the descriptor url (channelId appended at connect time) and hands it to createRelayTransport', async () => {
-    const { pairWithPublicKey } = await import('../weftClient');
-    const { createRelayTransport } = await import('@aasis21/weft-shared');
+    const { pairStation } = await import('../weftClient');
+    const { createRelayTransport, parsePairingPayload } = await import('@aasis21/weft-shared');
 
     const fakeSocket = {
       addEventListener: vi.fn(),
@@ -187,13 +186,11 @@ describe('pairWithPublicKey with a devtunnel transport descriptor', () => {
     // Descriptor carries only the relay's base URL now — no channelId baked in, symmetric with
     // the Supabase descriptor. weftClient's devtunnel branch appends `?channelId=` at socket
     // construction time (same helper the extension side uses in transportFactory.mjs).
-    await expect(
-      pairWithPublicKey({
-        channelId: 'channel-relay',
-        publicKeyB64: 'laptop-public-key',
-        transportDescriptor: { kind: 'devtunnel', url: 'wss://example.devtunnels.ms' },
-      }),
-    ).rejects.toThrow('connect failed');
+    vi.mocked(parsePairingPayload).mockReturnValueOnce({
+      pairVersion: 2, channelId: 'channel-relay', publicKeyB64: 'laptop-public-key', kind: 'listener',
+      transport: { kind: 'devtunnel', url: 'wss://example.devtunnels.ms' },
+    });
+    await expect(pairStation('qr')).rejects.toThrow('connect failed');
 
     expect(WebSocketMock).toHaveBeenCalledWith('wss://example.devtunnels.ms?channelId=channel-relay');
     expect(createRelayTransport).toHaveBeenCalledWith({
@@ -207,8 +204,8 @@ describe('pairWithPublicKey with a devtunnel transport descriptor', () => {
   });
 
   it('preserves any pre-existing query string on the descriptor URL when appending channelId', async () => {
-    const { pairWithPublicKey } = await import('../weftClient');
-    const { createRelayTransport } = await import('@aasis21/weft-shared');
+    const { pairStation } = await import('../weftClient');
+    const { createRelayTransport, parsePairingPayload } = await import('@aasis21/weft-shared');
 
     const fakeSocket = {
       addEventListener: vi.fn(),
@@ -227,13 +224,11 @@ describe('pairWithPublicKey with a devtunnel transport descriptor', () => {
       close: shared.close,
     } as never);
 
-    await expect(
-      pairWithPublicKey({
-        channelId: 'chan-2',
-        publicKeyB64: 'laptop-public-key',
-        transportDescriptor: { kind: 'devtunnel', url: 'wss://example.devtunnels.ms/?token=abc' },
-      }),
-    ).rejects.toThrow('connect failed');
+    vi.mocked(parsePairingPayload).mockReturnValueOnce({
+      pairVersion: 2, channelId: 'chan-2', publicKeyB64: 'laptop-public-key', kind: 'listener',
+      transport: { kind: 'devtunnel', url: 'wss://example.devtunnels.ms/?token=abc' },
+    });
+    await expect(pairStation('qr')).rejects.toThrow('connect failed');
 
     // `&channelId=…` (not `?channelId=…`) since the URL already has a `?token=` — guards against
     // the naive concat breaking any future relay that ships a token or path param alongside.

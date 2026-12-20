@@ -10,13 +10,22 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, vi } from 'vitest';
 import { resetPreferences } from './helpers/mockPreferences';
-import { registry } from './helpers/fakeWeftClient';
+import { stations } from './helpers/fakeStation';
 
-// --- Transport: FakeWeftClient replaces the real Supabase/WebCrypto client -----------------------
-// SessionManager and demoSimulator import pairSession/connectSession from here; the fake records
-// outbound sends and lets tests push inbound messages, with zero crypto or network.
+// Node 25+ defines its own global `localStorage` (undefined without --localstorage-file), which
+// shadows jsdom's. Point the global back at jsdom's storage so web-storage code runs as in a browser.
+const jsdomWindow = (globalThis as { jsdom?: { window: Window } }).jsdom?.window;
+for (const name of ['localStorage', 'sessionStorage'] as const) {
+  if (jsdomWindow && !globalThis[name]) {
+    Object.defineProperty(globalThis, name, { configurable: true, value: jsdomWindow[name] });
+  }
+}
+
+// --- Transport: fake Station links replace the real Supabase/WebCrypto channel --------------------
+// The runtime pairs and reconnects through pairStation/connectStation; the fake records what the
+// phone sends and lets tests play the laptop, with zero crypto or network.
 vi.mock('../lib/weftClient', async () => {
-  const { weftClientMock } = await import('./helpers/fakeWeftClient');
+  const { weftClientMock } = await import('./helpers/fakeStation');
   return weftClientMock;
 });
 
@@ -53,6 +62,7 @@ vi.mock('../lib/notifications', () => ({
   notifyApprovalRequest: vi.fn().mockResolvedValue(undefined),
   notifyElicitationRequest: vi.fn().mockResolvedValue(undefined),
   notifySessionEnded: vi.fn().mockResolvedValue(undefined),
+  notifyWaitingOnYou: vi.fn().mockResolvedValue(undefined),
   appIsHidden: vi.fn().mockReturnValue(false),
   notificationIdFor: (id: string) => (id.length || 1) & 0x7fffffff,
   approvalNotification: () => ({ title: 'Copilot needs your approval', body: 'Allow an action?' }),
@@ -111,7 +121,7 @@ if (!('vibrate' in navigator)) {
 // --- Clean persisted state between tests ---------------------------------------------------------
 beforeEach(() => {
   resetPreferences();
-  registry.reset();
+  stations.reset();
   try {
     window.localStorage.clear();
   } catch {

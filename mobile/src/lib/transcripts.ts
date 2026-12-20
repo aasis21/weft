@@ -5,7 +5,7 @@ import { preferencesStorage } from '@/services/persistence/preferencesStorage';
 // RESTORES it on refresh, so a reload shows the conversation instantly from the device
 // without re-pulling from the laptop. Native builds keep this in Capacitor Preferences only;
 // web builds retain a localStorage-backed copy so browser refreshes restore it.
-const PREFIX = 'weft.transcript.v1.';
+const PREFIX = 'weft.transcript.v2.';
 const VERSION = 1 as const;
 const discarded = new Set<string>();
 

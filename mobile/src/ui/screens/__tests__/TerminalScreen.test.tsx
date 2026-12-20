@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { terminalState, terminalSnapshot, terminalOutput, type EventEnvelope, type TerminalRequestMsg } from '@aasis21/weft-shared';
 import { TerminalController } from '@/session/runtime/terminalController';
-import type { ListenerDeviceState } from '@/session/model';
+import type { DeviceState } from '@/session/model';
 
 const renderer = vi.hoisted(() => ({
   data: null as ((data: string) => void) | null,
@@ -60,10 +60,10 @@ vi.mock('@xterm/xterm', () => ({
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { proposeDimensions = () => ({ cols: 42, rows: 18 }); } }));
 import { TerminalScreen } from '../TerminalScreen';
 
-const device: ListenerDeviceState = {
+const device: DeviceState = {
   channelId: 'device', pub: 'pub', publicKeyB64: 'phone', privateKeyJwk: {},
   transport: { kind: 'local' }, name: 'Laptop', savedAt: 0, isDefault: true,
-  projects: [], projectsLoading: false, connected: true, events: [], capabilities: ['device-terminal-v1'],
+  folders: [], connected: true, connecting: false, events: [], capabilities: ['device-terminal-v1'],
 };
 let controller: TerminalController;
 beforeEach(() => {
@@ -82,7 +82,7 @@ beforeEach(() => {
 });
 afterEach(() => { controller?.dispose(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-function setup(owner: 'phone' | 'laptop' = 'phone', deviceOverrides: Partial<ListenerDeviceState> = {}) {
+function setup(owner: 'phone' | 'laptop' = 'phone', deviceOverrides: Partial<DeviceState> = {}) {
   const sent: EventEnvelope[] = [];
   const send = vi.fn(async (message: EventEnvelope) => { sent.push(message); });
   controller = new TerminalController({
@@ -183,8 +183,8 @@ describe('TerminalScreen', () => {
     }
   });
 
-  it('reopens using Station default selection rather than the last Copilot project', () => {
-    const h = setup('phone', { lastProjectName: 'nondefault-project' });
+  it('reopens using Station default selection rather than the last Copilot folder', () => {
+    const h = setup('phone', { lastFolderPath: 'C:\\repos\\nondefault' });
     act(() => controller.receive(terminalState({
       ...controller.getSnapshot().state!, requestId: null, status: 'closed', owner: null,
     })));

@@ -74,19 +74,15 @@ export function toSessionView(session: Session): SessionView {
     ...(session.unreadCount ? { unreadCount: session.unreadCount } : {}),
     ...(session.lastEventAt ? { lastEventAt: session.lastEventAt } : {}),
     ...(session.connection.settling ? { settling: true } : {}),
-    ...(session.connection.cold ? { cold: true } : {}),
+    ...(session.connection.archived ? { archived: true } : {}),
     ...(session.connection.intent ? { intent: session.connection.intent } : {}),
     ...(session.connection.thinkingSince
       ? { thinkingSince: session.connection.thinkingSince }
       : {}),
     ...(session.pinned ? { pinned: true } : {}),
-    ...(session.connection.lastHeartbeat ? { lastHeartbeatAt: session.connection.lastHeartbeat } : {}),
     events: session.debug,
     error: session.connection.error,
-    ...(session.connection.spawning ? { spawning: session.connection.spawning } : {}),
-    ...(session.connection.link ? { link: session.connection.link } : {}),
-    ...(session.connection.health ? { health: session.connection.health } : {}),
-    ...(session.connection.recovery ? { recovery: session.connection.recovery } : {}),
+    ...(session.connection.launch ? { launch: session.connection.launch } : {}),
   };
 }
 
@@ -95,6 +91,6 @@ export const selectManagerSnapshot = createSelector(
   (ready, activeId, sessions, devices): ManagerSnapshot => {
     const views = sessions.map(toSessionView);
     const active = activeId ? sessions.find((session) => session.id === activeId) : undefined;
-    return { ready, activeId: active?.meta.channelId ?? null, sessions: views, devices: [...devices] };
+    return { ready, activeId: active?.id ?? null, sessions: views, devices: [...devices] };
   },
 );

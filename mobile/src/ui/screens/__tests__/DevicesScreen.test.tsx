@@ -2,9 +2,9 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DevicesScreen } from '../DevicesScreen';
-import type { ListenerDeviceState } from '@/session/model';
+import type { DeviceState } from '@/session/model';
 
-function makeDevice(overrides: Partial<ListenerDeviceState> = {}): ListenerDeviceState {
+function makeDevice(overrides: Partial<DeviceState> = {}): DeviceState {
   return {
     channelId: 'chan-1',
     pub: 'pub-1',
@@ -12,12 +12,11 @@ function makeDevice(overrides: Partial<ListenerDeviceState> = {}): ListenerDevic
     publicKeyB64: 'phone-pub-1',
     privateKeyJwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y', d: 'd' } as JsonWebKey,
     name: 'MacBook Pro',
-    deviceId: 'device-1',
     isDefault: true,
     savedAt: Date.now(),
-    projects: [],
-    projectsLoading: false,
+    folders: [],
     connected: true,
+    connecting: false,
     events: [],
     ...overrides,
   };
@@ -28,7 +27,7 @@ function renderDevices(overrides: Partial<ComponentProps<typeof DevicesScreen>> 
     sessions: [],
     activeId: null,
     devices: [],
-    onRefreshProjects: vi.fn(),
+    onReconnect: vi.fn(),
     onSetDefault: vi.fn().mockResolvedValue(undefined),
     onForget: vi.fn().mockResolvedValue(undefined),
     onStartOnDevice: vi.fn(),
@@ -107,14 +106,14 @@ describe('DevicesScreen', () => {
     expect(screen.getByText(/last seen 3m ago/i)).toBeInTheDocument();
   });
 
-  it('hides Start for an offline device and points to weft start, while details stay reachable', () => {
+  it('hides Start for an offline device and explains it comes back by itself, while details stay reachable', () => {
     const onStartOnDevice = vi.fn();
     const onOpenDetails = vi.fn();
     renderDevices({ devices: [makeDevice({ connected: false, error: 'Couldn’t reach your session' })], onStartOnDevice, onOpenDetails });
 
     expect(screen.queryByRole('button', { name: /start session/i })).not.toBeInTheDocument();
     expect(screen.getByText('Couldn’t reach your session')).toBeInTheDocument();
-    expect(screen.getByText(/to bring it back online/i)).toBeInTheDocument();
+    expect(screen.getByText(/comes back by itself/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /view details for macbook pro/i }));
     expect(onOpenDetails).toHaveBeenCalledWith('chan-1');
   });
@@ -135,12 +134,12 @@ describe('DevicesScreen', () => {
     expect(trigger).toHaveFocus();
   });
 
-  it('keeps an online device online while projects are refreshing', () => {
-    renderDevices({ devices: [makeDevice({ connected: true, projectsLoading: true })] });
+  it('keeps an online device online while its folders are still loading', () => {
+    renderDevices({ devices: [makeDevice({ connected: true, folders: null })] });
 
     expect(screen.getAllByText('Online').length).toBeGreaterThan(0);
     expect(screen.queryByText(/Connecting/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/Refreshing projects/i)).toBeInTheDocument();
+    expect(screen.getByText(/Loading folders/i)).toBeInTheDocument();
   });
 
   it('labels an all-offline list and shows the last tried time', () => {
@@ -156,15 +155,15 @@ describe('DevicesScreen', () => {
     expect(screen.getByText(/tried 1m ago/i)).toBeInTheDocument();
   });
 
-  it('refreshes every saved device from the header', () => {
-    const onRefreshProjects = vi.fn();
+  it('reconnects every saved device from the header', () => {
+    const onReconnect = vi.fn();
     renderDevices({
-      devices: [makeDevice({ channelId: 'chan-1' }), makeDevice({ channelId: 'chan-2', deviceId: 'device-2' })],
-      onRefreshProjects,
+      devices: [makeDevice({ channelId: 'chan-1' }), makeDevice({ channelId: 'chan-2' })],
+      onReconnect,
     });
 
     fireEvent.click(screen.getByRole('button', { name: /refresh all devices/i }));
-    expect(onRefreshProjects).toHaveBeenCalledWith('chan-1');
-    expect(onRefreshProjects).toHaveBeenCalledWith('chan-2');
+    expect(onReconnect).toHaveBeenCalledWith('chan-1');
+    expect(onReconnect).toHaveBeenCalledWith('chan-2');
   });
 });

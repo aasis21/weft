@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import type { SessionView } from '@/session/view';
-import type { ListenerDeviceState } from '@/session/model';
+import type { DeviceState } from '@/session/model';
 import { deriveStatus, isWorking } from './sessionStatus';
 import { fmtRelative, groupDrawerSessions, lastActivity } from './chatSwitcher';
-import { deviceLabel, deviceStatus, formatLastSeen, sortDevices } from '@/ui/screens/deviceDisplay';
+import { deviceLabel, deviceStatus, folderCountLabel, formatLastSeen, sortDevices } from '@/ui/screens/deviceDisplay';
 import { DeviceAvatar, PlayGlyph } from '@/ui/screens/deviceGlyphs';
 import { WeftMark } from '@/ui/brand/WeftMark';
 import { useNowTick } from '@/ui/hooks/useNowTick';
@@ -19,7 +19,7 @@ interface WeftDrawerProps {
   onOpenDevices?(): void;
   /** #186 nav simplification: registered listener devices, shown as a compact group at the top
    *  of the drawer so picking one to start a session on never needs a separate screen. */
-  devices?: ListenerDeviceState[];
+  devices?: DeviceState[];
   /** Tapping a device row (the common case) starts a new session on it directly. */
   onStartOnDevice?(channelId: string): void;
   /** Tapping the device's avatar/name (not the row's ▻ start button) navigates to its detail
@@ -239,20 +239,14 @@ export function WeftDrawer({
     };
   }, [docked]);
 
-  const renderDeviceRow = (device: ListenerDeviceState): JSX.Element => {
+  const renderDeviceRow = (device: DeviceState): JSX.Element => {
     const status = deviceStatus(device);
     // Three clocks (now / last connected / last tried): show when we last SUCCEEDED (lastSeenAt),
     // and — while not Online — when we last TRIED (lastAttemptAt), so a laptop that isn't answering
     // reads "Offline · last seen 2h ago · tried 5s ago" rather than a bare, ambiguous "Offline".
     const lastSeen = formatLastSeen(device.lastSeenAt, now);
     const lastTried = !device.connected ? formatLastSeen(device.lastAttemptAt, now) : null;
-    const projectsLabel = device.projectsLoading
-      ? device.connected
-        ? 'Refreshing projects…'
-        : 'Loading projects…'
-      : device.projects.length > 0
-        ? `${device.projects.length} project${device.projects.length === 1 ? '' : 's'}`
-        : 'No projects yet';
+    const projectsLabel = folderCountLabel(device);
     const opensDetails = Boolean(onOpenDeviceDetails);
     const openDetails = (): void =>
       onOpenDeviceDetails ? onOpenDeviceDetails(device.channelId) : onStartOnDevice?.(device.channelId);
@@ -306,17 +300,13 @@ export function WeftDrawer({
   };
 
   const renderRow = (session: SessionView): JSX.Element => {
-    const id = session.meta.channelId;
+    const id = session.meta.key;
     const isActive = id === activeId;
     const pending = session.needsAttention ??
       (session.timeline.approvals.length + session.timeline.elicitations.length);
     const activity = lastActivity(session);
-    const sourceDevice = session.meta.spawnedFromDeviceId
-      ? devices?.find((device) => device.deviceId === session.meta.spawnedFromDeviceId)
-      : undefined;
-    const sourceDeviceName = sourceDevice
-      ? deviceLabel(sourceDevice)
-      : session.meta.spawnedFromDeviceName;
+    const sourceDevice = devices?.find((device) => device.channelId === session.meta.deviceChannelId);
+    const sourceDeviceName = sourceDevice ? deviceLabel(sourceDevice) : undefined;
     const derived = deriveStatus(session, { busy: isWorking(session.timeline) });
     // Active + Offline rows convey state purely through the leading .status-dot (colour/blink),
     // so the sub-line drops the text pill. Archived-group rows (Archived / Ended / Initializing…)

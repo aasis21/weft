@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { JSX, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
 import type { SessionView } from '@/session/view';
-import type { ListenerDeviceState } from '@/session/model';
+import type { DeviceState } from '@/session/model';
 import { deriveStatus, isWorking } from './sessionStatus';
 import { deviceLabel } from '@/ui/screens/deviceDisplay';
 import { useBackHandler } from '@/ui/gestures/backNavigation';
@@ -22,8 +22,8 @@ export function fmtRelative(ts: number | null): string {
 export function lastActivity(session: SessionView): number | null {
   // Phone-domain only. `lastEventAt` is stamped on the phone as events arrive; timeline `item.ts`
   // is the LAPTOP's clock, and feeding it to a `Date.now() - ts` age would misreport "N ago" (even
-  // negative "in the future") under cross-clock skew. Fall back to scan/add time (also phone-domain).
-  return session.lastEventAt ?? session.meta.scannedAt ?? session.meta.addedAt ?? null;
+  // negative "in the future") under cross-clock skew. Fall back to the add time (also phone-domain).
+  return session.lastEventAt ?? session.meta.addedAt ?? null;
 }
 
 export interface DrawerGroups {
@@ -34,15 +34,13 @@ export interface DrawerGroups {
 
 /** The drawer's grouping, shared so the header swipe walks chats in the order the user sees. */
 export function groupDrawerSessions(sessions: SessionView[]): DrawerGroups {
-  // Order: pinned first (their whole point is to stay reachable), then stably by when each
-  // session's QR was last scanned. Deliberately NOT by last activity, so incoming
-  // events/heartbeats never reshuffle the list under the user. A re-scan bumps scannedAt so
-  // that card jumps to the top. Fall back to addedAt for legacy/demo cards without a scan time.
-  const scannedAt = (s: SessionView): number => s.meta.scannedAt ?? s.meta.addedAt ?? 0;
+  // Order: pinned first (their whole point is to stay reachable), then stably by when each session
+  // first appeared. Deliberately NOT by last activity, so incoming events never reshuffle the list.
+  const addedAt = (s: SessionView): number => s.meta.addedAt ?? 0;
   const sorted = [...sessions].sort((a, b) => {
     const pinDelta = Number(b.pinned ?? false) - Number(a.pinned ?? false);
     if (pinDelta !== 0) return pinDelta;
-    return scannedAt(b) - scannedAt(a);
+    return addedAt(b) - addedAt(a);
   });
   // #163: three buckets so "something broke" (Offline) is never mixed with the calm "Archived".
   const groups: DrawerGroups = { activeGroup: [], offlineGroup: [], archivedGroup: [] };
@@ -91,12 +89,12 @@ export function noteChatVisit(channelId: string): void {
 
 /** Up to `max` chats other than the current one: recently visited first, then drawer order. */
 export function switcherSessions(sessions: SessionView[], activeId: string | null, max = 4): SessionView[] {
-  const byId = new Map(sessions.map((s) => [s.meta.channelId, s]));
+  const byId = new Map(sessions.map((s) => [s.meta.key, s]));
   const picked: SessionView[] = [];
   const seen = new Set<string>(activeId ? [activeId] : []);
   const add = (s: SessionView | undefined): void => {
-    if (!s || seen.has(s.meta.channelId) || picked.length >= max) return;
-    seen.add(s.meta.channelId);
+    if (!s || seen.has(s.meta.key) || picked.length >= max) return;
+    seen.add(s.meta.key);
     picked.push(s);
   };
   for (const id of recentChatIds()) add(byId.get(id));
@@ -191,7 +189,7 @@ export function useTitleGestures({ enabled, sessions, activeId, onSwitch }: Titl
     }
     start.current = { x: e.clientX, y: e.clientY, t: performance.now() };
     const order = drawerSessionOrder(sessions);
-    const index = order.findIndex((s) => s.meta.channelId === activeId);
+    const index = order.findIndex((s) => s.meta.key === activeId);
     neighbours.current = {
       prev: index > 0 ? order[index - 1] ?? null : null,
       next: index >= 0 ? order[index + 1] ?? null : null,
@@ -247,7 +245,7 @@ export function useTitleGestures({ enabled, sessions, activeId, onSwitch }: Titl
         const previous = switcherSessions(sessions, activeId, 1)[0];
         if (previous) {
           hapticTick();
-          onSwitch?.(previous.meta.channelId);
+          onSwitch?.(previous.meta.key);
         }
       } else {
         lastTap.current = now;
@@ -262,7 +260,7 @@ export function useTitleGestures({ enabled, sessions, activeId, onSwitch }: Titl
       if (target && (Math.abs(dx) >= SWIPE_COMMIT || (Math.abs(dx) > 30 && speed > FLICK_SPEED))) {
         hapticTick();
         setEnter(dx < 0 ? 'next' : 'prev');
-        onSwitch?.(target.meta.channelId);
+        onSwitch?.(target.meta.key);
       }
       return;
     }
@@ -292,7 +290,7 @@ export function useTitleGestures({ enabled, sessions, activeId, onSwitch }: Titl
 
 interface ChatSwitcherProps {
   choices: SessionView[];
-  devices: ListenerDeviceState[];
+  devices: DeviceState[];
   highlightId: string | null;
   anchor: HTMLElement | null;
   onPick(channelId: string): void;
@@ -355,14 +353,12 @@ export function ChatSwitcher({ choices, devices, highlightId, anchor, onPick, on
         ) : (
           <ul className="chat-switcher-list">
             {choices.map((session) => {
-              const id = session.meta.channelId;
+              const id = session.meta.key;
               const derived = deriveStatus(session, { busy: isWorking(session.timeline) });
               const attention = session.needsAttention ??
                 (session.timeline.approvals.length + session.timeline.elicitations.length);
-              const device = session.meta.spawnedFromDeviceId
-                ? devices.find((d) => d.deviceId === session.meta.spawnedFromDeviceId)
-                : undefined;
-              const where = [folderName(session.meta.cwd), device ? deviceLabel(device) : session.meta.spawnedFromDeviceName]
+              const device = devices.find((d) => d.channelId === session.meta.deviceChannelId);
+              const where = [folderName(session.meta.cwd), device ? deviceLabel(device) : null]
                 .filter(Boolean)
                 .join(' · ');
               return (

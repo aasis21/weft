@@ -271,11 +271,11 @@ describe('Composer', () => {
       .toHaveLength(1);
   });
 
-  it('keeps the last known model · effort on the greyed pill while offline', () => {
+  it('keeps the last known model · effort on the greyed pill while disabled', () => {
     const { rerender, props } = renderComposer({ model: liveModels, onModelChange: vi.fn(), mode: 'plan' as SessionMode });
     expect(screen.getByRole('button', { name: 'Session controls: Plan · Opus 5.5 · High' })).toBeEnabled();
 
-    rerender(<Composer {...props} disabled disabledReason="offline" />);
+    rerender(<Composer {...props} disabled />);
     const pill = screen.getByRole('button', { name: 'Session controls: Opus 5.5 · High' });
     expect(pill).toBeDisabled();
     expect(pill).toHaveTextContent('Opus 5.5 · High');
@@ -453,7 +453,7 @@ describe('Composer', () => {
       fireEvent.pointerUp(textarea, { pointerId: 9, clientX: 100, clientY: 440 });
       expect(screen.queryByRole('dialog', { name: 'Session controls' })).not.toBeInTheDocument();
 
-      rerender(<Composer {...props} disabled disabledReason="offline" />);
+      rerender(<Composer {...props} disabled />);
       swipe(screen.getByRole('textbox', { name: 'Message your Copilot session' }), { x: 100, y: 500 }, { x: 100, y: 400 });
       expect(screen.queryByRole('dialog', { name: 'Session controls' })).not.toBeInTheDocument();
     });
@@ -477,20 +477,14 @@ describe('Composer', () => {
     });
   });
 
-  it('shows distinct disabled placeholder copy for ended and reconnecting sessions', () => {
-    const { rerender, props } = renderComposer({ disabled: true, disabledReason: 'ended' });
+  it('explains a closed session in the disabled placeholder', () => {
+    const { rerender, props } = renderComposer({ disabled: true });
     expect(screen.getByRole('textbox', { name: 'Message your Copilot session' })).toHaveAttribute(
       'placeholder',
-      'Session ended — re-pair to continue.',
+      'Session closed on the laptop — Resume to continue.',
     );
 
-    rerender(<Composer {...props} disabled disabledReason="offline" />);
-    expect(screen.getByRole('textbox', { name: 'Message your Copilot session' })).toHaveAttribute(
-      'placeholder',
-      'Reconnecting… — hold on',
-    );
-
-    rerender(<Composer {...props} disabled={false} disabledReason={undefined} />);
+    rerender(<Composer {...props} disabled={false} />);
     expect(screen.getByRole('textbox', { name: 'Message your Copilot session' })).toHaveAttribute(
       'placeholder',
       'Message your Copilot session…',

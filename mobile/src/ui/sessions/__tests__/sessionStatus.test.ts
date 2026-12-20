@@ -5,7 +5,7 @@ import type { ToolItem } from '@/session/model';
 
 type View = Parameters<typeof deriveStatus>[0];
 
-const view = (over: Partial<View>): View => ({ status: 'idle', cold: false, error: undefined, ...over });
+const view = (over: Partial<View>): View => ({ status: 'live', archived: false, ...over });
 
 const tool = (status: ToolItem['status']): ToolItem => ({
   kind: 'tool',
@@ -32,82 +32,43 @@ describe('isWorking (shared main-screen/sidebar busy derivation)', () => {
   });
 });
 
-describe('deriveStatus (#163 single source of truth)', () => {
-  it('maps Ended above everything else', () => {
-    const s = deriveStatus(view({ status: 'ended', cold: true, error: 'boom' }), { busy: true });
-    expect(s).toEqual({ label: 'Ended', tone: 'ended', active: false });
+describe('deriveStatus (one source of truth for header and drawer)', () => {
+  it('names a session closed on the laptop above everything else', () => {
+    const s = deriveStatus(view({ status: 'ended', archived: true }), { busy: true });
+    expect(s).toEqual({ label: 'Closed', tone: 'ended', active: false });
   });
 
-  it('treats a reachability error as Offline (not Active) even when status still says live', () => {
-    const s = deriveStatus(view({ status: 'live', error: 'unreachable' }));
-    expect(s).toEqual({ label: 'Offline', tone: 'error', active: false });
+  it('shows Offline (not Active) while the laptop cannot be reached', () => {
+    expect(deriveStatus(view({ status: 'offline' }), { busy: true })).toEqual({ label: 'Offline', tone: 'error', active: false });
   });
 
   it('shows Working… for a busy live turn', () => {
-    const s = deriveStatus(view({ status: 'live' }), { busy: true });
-    expect(s).toEqual({ label: 'Working…', tone: 'busy', active: true });
+    expect(deriveStatus(view({ status: 'live' }), { busy: true })).toEqual({ label: 'Working…', tone: 'busy', active: true });
   });
 
-  it('shows Archived (calm, not error) for a healthy cold session', () => {
-    expect(deriveStatus(view({ status: 'idle', cold: true }))).toEqual({
-      label: 'Archived',
-      tone: 'archived',
-      active: false,
-    });
-    expect(deriveStatus(view({ status: 'live', cold: true }))).toEqual({
-      label: 'Archived',
-      tone: 'archived',
-      active: false,
-    });
+  it('shows Archived (calm, not error) for a session the user put away', () => {
+    expect(deriveStatus(view({ status: 'live', archived: true }))).toEqual({ label: 'Archived', tone: 'archived', active: false });
+    expect(deriveStatus(view({ status: 'connecting', archived: true }))).toEqual({ label: 'Archived', tone: 'archived', active: false });
   });
 
-  it('maps the healthy subscribed states', () => {
+  it('maps the healthy states', () => {
     expect(deriveStatus(view({ status: 'live' }))).toEqual({ label: 'Live', tone: 'live', active: true });
-    expect(deriveStatus(view({ status: 'idle' }))).toEqual({ label: 'Quiet', tone: 'idle', active: true });
-    expect(deriveStatus(view({ status: 'connecting' }))).toEqual({
-      label: 'Connecting…',
-      tone: 'connecting',
-      active: true,
-    });
-  });
-
-  it('keeps an initializing session in the Active group while its connection is established', () => {
-    expect(deriveStatus(view({ status: 'initializing' }))).toEqual({
-      label: 'Initializing…',
-      tone: 'initializing',
-      active: true,
-    });
+    expect(deriveStatus(view({ status: 'connecting' }))).toEqual({ label: 'Connecting…', tone: 'connecting', active: true });
   });
 });
 
 describe('deriveStatus composer activity (#184)', () => {
-  it('mirrors the mic instead of a flat Live', () => {
-    expect(deriveStatus(view({ status: 'live' }), { activity: 'listening' })).toEqual({
-      label: 'Listening…',
-      tone: 'listening',
-      active: true,
-    });
-  });
-
-  it('mirrors speech-out instead of a flat Live', () => {
-    expect(deriveStatus(view({ status: 'live' }), { activity: 'speaking' })).toEqual({
-      label: 'Speaking…',
-      tone: 'speaking',
-      active: true,
-    });
+  it('mirrors the mic and speech-out instead of a flat Live', () => {
+    expect(deriveStatus(view({ status: 'live' }), { activity: 'listening' })).toEqual({ label: 'Listening…', tone: 'listening', active: true });
+    expect(deriveStatus(view({ status: 'live' }), { activity: 'speaking' })).toEqual({ label: 'Speaking…', tone: 'speaking', active: true });
   });
 
   it('outranks busy — the open mic is the more urgent fact', () => {
-    const s = deriveStatus(view({ status: 'live' }), { busy: true, activity: 'listening' });
-    expect(s.label).toBe('Listening…');
+    expect(deriveStatus(view({ status: 'live' }), { busy: true, activity: 'listening' }).label).toBe('Listening…');
   });
 
-  it('never masks Offline or Ended', () => {
-    expect(deriveStatus(view({ status: 'live', error: 'boom' }), { activity: 'listening' }).label).toBe('Offline');
-    expect(deriveStatus(view({ status: 'ended' }), { activity: 'speaking' }).label).toBe('Ended');
-  });
-
-  it('is ignored when the session isn’t live', () => {
-    expect(deriveStatus(view({ status: 'idle' }), { activity: 'listening' }).label).toBe('Quiet');
+  it('never masks Offline or Closed', () => {
+    expect(deriveStatus(view({ status: 'offline' }), { activity: 'listening' }).label).toBe('Offline');
+    expect(deriveStatus(view({ status: 'ended' }), { activity: 'speaking' }).label).toBe('Closed');
   });
 });

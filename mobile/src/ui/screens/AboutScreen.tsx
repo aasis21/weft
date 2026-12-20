@@ -1,5 +1,5 @@
 import type { JSX } from 'react';
-import type { ListenerDeviceState } from '@/session/model';
+import type { DeviceState } from '@/session/model';
 import { WeftMark } from '@/ui/brand/WeftMark';
 import { deviceLabel } from '@/ui/screens/deviceDisplay';
 import { isNativeRuntime } from '@/ui/hooks/usePairing';
@@ -11,7 +11,7 @@ const DOCS = 'https://aasis21.github.io/weft/';
 const REPO = 'https://github.com/aasis21/weft';
 
 interface AboutScreenProps {
-  devices: ListenerDeviceState[];
+  devices: DeviceState[];
   onBack(): void;
   onOpenProduct(): void;
 }

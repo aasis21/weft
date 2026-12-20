@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { JSX } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
-import type { ListenerDeviceState } from '@/session/model';
+import type { DeviceState } from '@/session/model';
 import { TerminalController, TERMINAL_GUIDANCE, type TerminalView } from '@/session/runtime/terminalController';
 import { deviceLabel } from './deviceDisplay';
 import { BackGlyph, TerminalGlyph } from './deviceGlyphs';
@@ -15,7 +15,7 @@ const KEYS = [
 ] as const;
 
 export function TerminalScreen({ device, controller, onBack, onReconnect }: {
-  device: ListenerDeviceState;
+  device: DeviceState;
   controller: TerminalController;
   onBack(): void;
   onReconnect(): void;

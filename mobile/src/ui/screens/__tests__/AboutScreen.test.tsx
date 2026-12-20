@@ -2,7 +2,7 @@ import { Capacitor } from '@capacitor/core';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ListenerDeviceState } from '@/session/model';
+import type { DeviceState } from '@/session/model';
 import { AboutScreen } from '@/ui/screens/AboutScreen';
 import { ANDROID_APK_URL, compareVersions } from '@/lib/getApp';
 
@@ -17,8 +17,8 @@ function mockLatest(version: string): void {
 
 const laptop = {
   channelId: 'dev-1', name: 'AKASH-LAPTOP', appVersion: '0.2.71', transport: { kind: 'supabase' },
-} as unknown as ListenerDeviceState;
-const demo = { channelId: 'demo', name: 'Demo laptop', transport: { kind: 'local' } } as unknown as ListenerDeviceState;
+} as unknown as DeviceState;
+const demo = { channelId: 'demo', name: 'Demo laptop', transport: { kind: 'local' } } as unknown as DeviceState;
 
 describe('AboutScreen', () => {
   beforeEach(() => {

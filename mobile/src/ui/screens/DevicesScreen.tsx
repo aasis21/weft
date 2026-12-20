@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { WeftMenuTile } from '@/ui/brand/WeftMark';
 import type { JSX } from 'react';
-import type { ListenerDeviceState } from '@/session/model';
+import type { DeviceState } from '@/session/model';
 import type { SessionView } from '@/session/view';
-import { deviceLabel, deviceStatus, formatLastSeen, sortDevices } from '@/ui/screens/deviceDisplay';
+import { deviceLabel, deviceStatus, folderCountLabel, formatLastSeen, sortDevices } from '@/ui/screens/deviceDisplay';
 import { DeviceAvatar, MoreHorizontalGlyph, PlayGlyph, PlusGlyph, RefreshGlyph, StarGlyph, TrashGlyph } from '@/ui/screens/deviceGlyphs';
 import { WeftDrawer } from '@/ui/sessions/WeftDrawer';
 import { SettingsScreen } from '@/ui/settings/SettingsScreen';
@@ -13,8 +13,8 @@ import { PullIndicator, useLeftEdgeSwipe, usePullToRefresh } from '@/ui/gestures
 interface DevicesScreenProps {
   sessions: SessionView[];
   activeId: string | null;
-  devices: ListenerDeviceState[];
-  onRefreshProjects(channelId: string): void;
+  devices: DeviceState[];
+  onReconnect(channelId: string): void;
   onSetDefault(channelId: string): Promise<void>;
   onForget(channelId: string): Promise<void>;
   onStartOnDevice(channelId: string): void;
@@ -44,7 +44,7 @@ export function DevicesScreen({
   sessions,
   activeId,
   devices,
-  onRefreshProjects,
+  onReconnect,
   onSetDefault,
   onForget,
   onStartOnDevice,
@@ -68,7 +68,7 @@ export function DevicesScreen({
   const sortedDevices = sortDevices(devices);
   const scrollRef = useRef<HTMLDivElement>(null);
   useLeftEdgeSwipe(!drawerOpen && !settingsOpen, () => setDrawerOpen(true));
-  const pull = usePullToRefresh(scrollRef, () => sortedDevices.forEach((device) => onRefreshProjects(device.channelId)),
+  const pull = usePullToRefresh(scrollRef, () => sortedDevices.forEach((device) => onReconnect(device.channelId)),
     sortedDevices.length > 0);
   const onlineDevices = sortedDevices.filter((d) => deviceStatus(d).tone !== 'offline');
   const offlineDevices = sortedDevices.filter((d) => deviceStatus(d).tone === 'offline');
@@ -112,17 +112,11 @@ export function DevicesScreen({
     menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
   }, [menuOpenId]);
 
-  const renderDevice = (device: ListenerDeviceState): JSX.Element => {
+  const renderDevice = (device: DeviceState): JSX.Element => {
     const status = deviceStatus(device);
     const lastSeen = formatLastSeen(device.lastSeenAt, now);
     const lastTried = !device.connected ? formatLastSeen(device.lastAttemptAt, now) : null;
-    const projectsLabel = device.projectsLoading
-      ? device.connected
-        ? 'Refreshing projects…'
-        : 'Loading projects…'
-      : device.projects.length > 0
-        ? `${device.projects.length} project${device.projects.length === 1 ? '' : 's'}`
-        : 'No projects yet';
+    const projectsLabel = folderCountLabel(device);
     const menuOpen = menuOpenId === device.channelId;
     const openMenu = (button: HTMLButtonElement): void => {
       const rect = button.getBoundingClientRect();
@@ -208,11 +202,11 @@ export function DevicesScreen({
                 className="device-menu-item"
                 onClick={() => {
                   setMenuOpenId(null);
-                  onRefreshProjects(device.channelId);
+                  onReconnect(device.channelId);
                 }}
               >
                 <span className="device-action-icon" aria-hidden="true"><RefreshGlyph /></span>
-                Refresh projects
+                Reconnect
               </button>
               <button
                 type="button"
@@ -255,7 +249,7 @@ export function DevicesScreen({
           <button
             className="icon-btn devices-refresh-btn"
             type="button"
-            onClick={() => sortedDevices.forEach((device) => onRefreshProjects(device.channelId))}
+            onClick={() => sortedDevices.forEach((device) => onReconnect(device.channelId))}
             aria-label="Refresh all devices"
             title="Refresh all devices"
             disabled={sortedDevices.length === 0}
@@ -279,7 +273,7 @@ export function DevicesScreen({
           {sortedDevices.length === 0 ? (
             <section className="session-join-scanner start-empty">
               <p>
-                A <strong>device</strong> is a laptop running <code>weft start</code>. Pair one, then start
+                A <strong>device</strong> is a laptop with Weft installed. Pair it once, then start
                 Copilot sessions on it from your phone.
               </p>
               <button type="button" className="session-primary-action" onClick={onScanListener}>
@@ -300,7 +294,7 @@ export function DevicesScreen({
                     {onlineDevices.length > 0 ? 'Offline' : 'Offline · no devices reachable'}
                   </h3>
                   <ul className="device-rows">{offlineDevices.map(renderDevice)}</ul>
-                  <p className="device-group-note">Run <code>weft start</code> on a laptop to bring it back online.</p>
+                  <p className="device-group-note">Weft comes back by itself when the laptop is awake and online.</p>
                 </section>
               ) : null}
             </>

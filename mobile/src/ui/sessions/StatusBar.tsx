@@ -143,20 +143,18 @@ export function StatusBar({
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   const snapshot = useSyncExternalStore(sessionRuntime.subscribe, sessionRuntime.getSnapshot);
-  const unreadCount = snapshot.sessions.filter((session) => session.unread && session.meta.channelId !== snapshot.activeId).length;
+  const unreadCount = snapshot.sessions.filter((session) => session.unread && session.meta.key !== snapshot.activeId).length;
   // Another session is waiting for an approval or a form answer. Only this specific, actionable
   // state gets a mark on the menu button (an unread rollup badge was removed as ambiguous, #161).
   const othersAwaitingDecision = snapshot.sessions.filter((session) =>
-    session.meta.channelId !== snapshot.activeId && (session.needsAttention ?? 0) > 0).length;
+    session.meta.key !== snapshot.activeId && (session.needsAttention ?? 0) > 0).length;
   const drawerLabel = othersAwaitingDecision > 0
     ? `Open sessions, ${othersAwaitingDecision} waiting for your decision`
     : unreadCount > 0 ? `Open sessions, ${unreadCount} unread` : 'Open sessions';
-  const activeSession = snapshot.sessions.find((session) => session.meta.channelId === snapshot.activeId);
-  // Single source of truth for the pill (#163): the same derivation the sidebar rows use, so the
-  // header can never read "Live" while a row (or the banner below) says otherwise. Splits the calm
-  // "Archived" (cold, tap to reconnect) from the problem "Offline" (error, reconnect).
+  const activeSession = snapshot.sessions.find((session) => session.meta.key === snapshot.activeId);
+  // Single source of truth for the pill: the same derivation the drawer rows use.
   const derived = deriveStatus(
-    { status, cold: activeSession?.cold ?? false, error: activeSession?.error },
+    { status, archived: activeSession?.archived ?? false },
     { busy, ...(activity ? { activity } : {}) },
   );
   const lineClass = derived.tone;

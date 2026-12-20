@@ -12,6 +12,7 @@ export function notificationSpies(): {
   notifyApprovalRequest: Mock;
   notifyElicitationRequest: Mock;
   notifySessionEnded: Mock;
+  notifyWaitingOnYou: Mock;
   appIsHidden: Mock;
 } {
   return {
@@ -19,6 +20,7 @@ export function notificationSpies(): {
     notifyApprovalRequest: notifications.notifyApprovalRequest as unknown as Mock,
     notifyElicitationRequest: notifications.notifyElicitationRequest as unknown as Mock,
     notifySessionEnded: notifications.notifySessionEnded as unknown as Mock,
+    notifyWaitingOnYou: notifications.notifyWaitingOnYou as unknown as Mock,
     appIsHidden: notifications.appIsHidden as unknown as Mock,
   };
 }

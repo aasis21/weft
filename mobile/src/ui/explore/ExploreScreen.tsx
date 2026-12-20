@@ -415,7 +415,7 @@ export function ExploreScreen({
   const latestFinalId =
     latestFinal?.kind === 'assistant' && latestFinal.final ? latestFinal.id : null;
   const working = active ? isWorking(active.timeline) : false;
-  const activeChannelId = active?.meta.channelId ?? null;
+  const activeChannelId = active?.meta.key ?? null;
   const replyTrackerRef = useRef({
     channelId: activeChannelId,
     wasWorking: working,

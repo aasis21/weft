@@ -7,8 +7,7 @@ import { ONBOARDING_KEY } from '@/lib/firstRun';
 vi.mock('@/session/runtime/instance', () => {
   const snapshot = { ready: true, activeId: null, sessions: [], devices: [] };
   return {
-    sessionAccess: { init: () => Promise.resolve() },
-    sessionRuntime: {
+      sessionRuntime: {
       setChatVisible: vi.fn(),
       subscribe: () => () => {},
       getSnapshot: () => snapshot,

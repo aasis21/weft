@@ -3,25 +3,18 @@ import type { JSX } from 'react';
 import type { DebugEvent } from '@/lib/eventLog';
 
 export interface DebugDetail {
-  sessionId?: string;
+  sessionId: string;
+  /** The laptop's Station channel this session streams over. */
   channelId: string;
-  channelHistory?: { channelId: string; startedAt: number; endedAt?: number }[];
   senderId: string;
   addedAt: number;
   lastHeartbeat: number | null;
   lastEventAt: number | null;
   status: string;
   mode?: string;
-  /** #163 lifecycle: user-pinned (exempt from auto-delete/eviction). */
   pinned?: boolean;
-  /** #163 lifecycle: evicted from the warm pool (no live socket) — "Archived". */
-  cold?: boolean;
-  /** Transport kind this session is currently paired over (local/supabase/devtunnel) —
-   *  see SessionMeta.transport / TransportDescriptor in shared/transport.d.ts. Undefined for
-   *  sessions restored before this field existed, until their next re-pair. */
-  transport?: string;
+  archived?: boolean;
 }
-
 interface DebugPanelProps {
   events: DebugEvent[];
   title: string;
@@ -62,49 +55,15 @@ function fmtStamp(ts: number | null | undefined): string {
   }
 }
 
-// #163 lifecycle windows (mirrors sessionRuntime constants) — for the Dev-detail countdowns only.
-const AUTO_ARCHIVE_MS = 2 * 60 * 60 * 1_000;
-const AUTO_DELETE_MS = 2 * 24 * 60 * 60 * 1_000;
-
-/** Coarse "2h 14m" / "1d 3h" style duration for the lifecycle countdown. */
-function fmtCountdown(ms: number): string {
-  if (ms <= 0) return 'now';
-  const totalMin = Math.floor(ms / 60_000);
-  const d = Math.floor(totalMin / (60 * 24));
-  const h = Math.floor((totalMin % (60 * 24)) / 60);
-  const m = totalMin % 60;
-  if (d > 0) return `${d}d ${h}h`;
-  if (h > 0) return `${h}h ${m}m`;
-  return `${m}m`;
-}
-
-/** Present the lifecycle state + next-transition countdown from a {@link DebugDetail}. Best-effort:
- *  the archive clock uses the in-memory heartbeat; the delete clock is a wall-clock approximation of
- *  the witnessed-silence rule (the exact witnessed math lives in the runtime). */
 function lifecycleSummary(detail: DebugDetail): string {
-  const now = Date.now();
   const parts: string[] = [];
-  if (detail.status === 'ended') parts.push('Ended');
-  else if (detail.cold) parts.push('Archived');
-  else if (detail.status === 'error') parts.push('Offline');
-  else if (detail.status === 'live' || detail.status === 'idle') parts.push('Active');
-  else parts.push(detail.status);
+  if (detail.status === 'ended') parts.push('Closed on laptop');
+  else if (detail.archived) parts.push('Archived');
+  else if (detail.status === 'offline') parts.push('Laptop offline');
+  else parts.push(detail.status === 'live' ? 'Active' : detail.status);
   if (detail.pinned) parts.push('📌 Pinned');
-
-  const beat = detail.lastHeartbeat;
-  if (beat) {
-    if (!detail.cold && detail.status !== 'ended') {
-      parts.push(`archives in ${fmtCountdown(AUTO_ARCHIVE_MS - (now - beat))}`);
-    }
-    if (!detail.pinned && detail.status !== 'ended') {
-      parts.push(`deletes in ~${fmtCountdown(AUTO_DELETE_MS - (now - beat))}`);
-    } else if (detail.pinned) {
-      parts.push('never auto-deletes');
-    }
-  }
   return parts.join(' · ');
 }
-
 export function DebugPanel({ events, title, detail, identifiers, onClose }: DebugPanelProps): JSX.Element {
   const [tab, setTab] = useState<'log' | 'detail' | 'identifiers'>('log');
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -231,17 +190,9 @@ export function DebugPanel({ events, title, detail, identifiers, onClose }: Debu
         {detail && tab === 'detail' ? (
           <dl className="debug-detail" aria-label="Session detail">
             <dt>Session id</dt>
-            <dd className="mono">{detail.sessionId ?? '— (not yet reported)'}</dd>
-            <dt>Latest channel id</dt>
+            <dd className="mono">{detail.sessionId}</dd>
+            <dt>Laptop channel id</dt>
             <dd className="mono">{detail.channelId}</dd>
-            <dt>Transport</dt>
-            <dd className="mono">{detail.transport ?? '— (rescan to learn)'}</dd>
-            <dt>Previous channels</dt>
-            <dd className="mono">
-              {detail.channelHistory && detail.channelHistory.length > 0
-                ? detail.channelHistory.map((c) => c.channelId).join(', ')
-                : '— (none)'}
-            </dd>
             <dt>Sender (device) id</dt>
             <dd className="mono">{detail.senderId}</dd>
             <dt>Status / mode</dt>

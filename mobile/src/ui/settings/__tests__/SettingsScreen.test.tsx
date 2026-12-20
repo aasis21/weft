@@ -10,8 +10,8 @@ const devices = [
     transport: { kind: 'supabase' },
     connected: true,
     lastSeenAt: Date.now(),
-    projects: [],
-    projectsLoading: false,
+    folders: [],
+    connecting: false,
   },
   {
     channelId: 'ch-b',
@@ -19,8 +19,8 @@ const devices = [
     transport: { kind: 'devtunnel' },
     connected: false,
     lastSeenAt: 0,
-    projects: [],
-    projectsLoading: false,
+    folders: [],
+    connecting: false,
   },
 ];
 

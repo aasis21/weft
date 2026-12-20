@@ -8,7 +8,7 @@ import { supabaseProbeEndpoint } from '@/lib/weftClient';
 import { WeftDrawer } from '@/ui/sessions/WeftDrawer';
 import { WeftMark, WeftMenuTile } from '@/ui/brand/WeftMark';
 import type { SessionView } from '@/session/view';
-import type { ListenerDeviceState } from '@/session/model';
+import type { DeviceState } from '@/session/model';
 import { useLeftEdgeSwipe } from '@/ui/gestures/touchGestures';
 
 export const SETUP_URL = 'https://aasis21.github.io/weft/#install-laptop';
@@ -19,9 +19,7 @@ interface ConnectScreenProps {
   hasSessions: boolean;
   /** Open the manual paste box on mount (e.g. user tapped "Paste a code"). */
   initialManual?: boolean;
-  /** Opened from a live chat: lead with the single-session (`/weft`) instructions. */
-  fromChat?: boolean;
-  /** Show the one-time welcome (headline + both ways to get a code, expanded). */
+  /** Show the one-time welcome (headline + how to get a code, expanded). */
   showIntro?: boolean;
   /** The user dismissed the welcome with "Got it". */
   onIntroDone?(): void;
@@ -37,7 +35,7 @@ interface ConnectScreenProps {
    *  screen shows, so the connect screen isn't a dead-end with a lone back button. */
   sessions?: SessionView[];
   activeId?: string | null;
-  devices?: ListenerDeviceState[];
+  devices?: DeviceState[];
   onSelectSession?(channelId: string): void;
   onStartOnDevice?(channelId: string): void;
   onOpenDeviceDetails?(channelId: string): void;
@@ -54,25 +52,12 @@ function StationWay(): JSX.Element {
     <article className="connect-way connect-way-station">
       <div className="connect-way-head">
         <h3>Weft Station</h3>
-        <span className="connect-way-tag">Recommended</span>
       </div>
-      <p>Pair this phone once, then start or resume any Copilot session on the laptop.</p>
+      <p>Pair this phone once. Every Copilot session on the laptop then shows up here, and you can start or resume one.</p>
       <ol className="join-steps">
         <li><span className="step-num">1</span><span>On your laptop, run <code>weft</code></span></li>
-        <li><span className="step-num">2</span><span>Choose <strong>Control → Start Station</strong></span></li>
-        <li><span className="step-num">3</span><span>Open <strong>Pairing</strong> and scan its QR</span></li>
+        <li><span className="step-num">2</span><span>Open <strong>Pairing</strong> and scan its QR</span></li>
       </ol>
-    </article>
-  );
-}
-
-function SessionWay(): JSX.Element {
-  return (
-    <article className="connect-way connect-way-session">
-      <div className="connect-way-head">
-        <h3>Just this chat</h3>
-      </div>
-      <p>In a running Copilot CLI session, run <code>/weft</code> and scan its QR. No Station needed.</p>
     </article>
   );
 }
@@ -81,7 +66,6 @@ export function ConnectScreen({
   firstRun = false,
   hasSessions,
   initialManual = false,
-  fromChat = false,
   showIntro = false,
   onIntroDone,
   error,
@@ -212,8 +196,7 @@ export function ConnectScreen({
   const secondaryCls = inApp ? 'session-secondary-action' : 'secondary-action';
   const primaryCls = inApp ? 'session-primary-action' : 'primary-action';
   const linkCls = inApp ? 'session-link-btn' : 'link-btn';
-  const ways = fromChat ? [<SessionWay key="session" />, <StationWay key="station" />]
-    : [<StationWay key="station" />, <SessionWay key="session" />];
+  const ways = <StationWay />;
 
   const methodArea = connecting ? (
     <ol className="connect-progress" role="status" aria-live="polite" aria-label="Pairing progress">
@@ -285,7 +268,7 @@ export function ConnectScreen({
             <span className="status-title">Connect</span>
             <span className="status-line">
               <span className="status-dot" aria-hidden="true" />
-              Pair a laptop or join a chat
+              Pair a laptop
             </span>
           </div>
           {onCancel && !firstRun ? (

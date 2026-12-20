@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { DeviceDetailsScreen } from '../DeviceDetailsScreen';
 import { emptyTimeline } from '@/lib/timeline';
 import type { SessionView } from '@/session/view';
-import type { ListenerDeviceState } from '@/session/model';
+import type { DeviceState } from '@/session/model';
 import { CLIPBOARD_MAX_BYTES, DEVICE_CAPABILITY, type DeviceSystemSnapshot, type KeepAwakeStatusMsg } from '@aasis21/weft-shared';
 
 const deviceStyles = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', 'styles', 'chat.css'), 'utf8');
@@ -17,16 +17,17 @@ beforeEach(() => {
   vi.mocked(App.addListener).mockResolvedValue({ remove: vi.fn() });
 });
 
-/** A session spawned by the device under test (`spawnedFromDeviceId` matches its stable deviceId). */
-function makeSession(channelId: string, title: string, status: SessionView['status']): SessionView {
+/** A session running on the laptop under test. */
+function makeSession(sessionId: string, title: string, status: SessionView['status']): SessionView {
   return {
     meta: {
-      channelId,
+      key: `chan-1:${sessionId}`,
+      deviceChannelId: 'chan-1',
+      sessionId,
       title,
       cwd: 'C:\\Users\\me\\weft',
       kind: 'live',
       addedAt: Date.now(),
-      spawnedFromDeviceId: 'device-1',
     },
     status,
     timeline: emptyTimeline(),
@@ -34,7 +35,7 @@ function makeSession(channelId: string, title: string, status: SessionView['stat
   };
 }
 
-function makeDevice(overrides: Partial<ListenerDeviceState> = {}): ListenerDeviceState {
+function makeDevice(overrides: Partial<DeviceState> = {}): DeviceState {
   return {
     channelId: 'chan-1',
     pub: 'pub-1',
@@ -42,12 +43,11 @@ function makeDevice(overrides: Partial<ListenerDeviceState> = {}): ListenerDevic
     publicKeyB64: 'phone-pub-1',
     privateKeyJwk: { kty: 'EC', crv: 'P-256', x: 'x', y: 'y', d: 'd' } as JsonWebKey,
     name: 'MacBook Pro',
-    deviceId: 'device-1',
     isDefault: true,
     savedAt: Date.now(),
-    projects: [],
-    projectsLoading: false,
+    folders: [],
     connected: true,
+    connecting: false,
     events: [],
     ...overrides,
   };
@@ -59,7 +59,7 @@ function renderDetails(overrides: Partial<ComponentProps<typeof DeviceDetailsScr
     activeId: null,
     sessions: [],
     devices: [],
-    onRefreshProjects: vi.fn(),
+    onReconnect: vi.fn(),
     onStartMonitoring: vi.fn(),
     onStopMonitoring: vi.fn(),
     onOpenDeviceClipboard: vi.fn(),
@@ -74,7 +74,6 @@ function renderDetails(overrides: Partial<ComponentProps<typeof DeviceDetailsScr
     onForget: vi.fn().mockResolvedValue(undefined),
     onStartOnDevice: vi.fn(),
     onOpenDeviceDetails: vi.fn(),
-    onJoinOffer: vi.fn(),
     onOpenSession: vi.fn(),
     onSelectSession: vi.fn(),
     onAddSession: vi.fn(),
@@ -126,7 +125,7 @@ describe('DeviceDetailsScreen is device administration, not a second launcher', 
   it('keeps the action layout visible but explains why laptop actions are disabled offline', () => {
     renderDetails({ device: makeDevice({ connected: false }) });
     expect(screen.getByRole('button', { name: /start or continue/i })).toBeDisabled();
-    expect(screen.getAllByText(/weft start/i).some((element) => element.textContent?.includes('weft start'))).toBe(true);
+    expect(screen.getByText(/reconnects by itself once this laptop is awake/i)).toBeTruthy();
   });
 
   it('enables the terminal only for an authorized capable laptop', () => {
@@ -141,10 +140,10 @@ describe('DeviceDetailsScreen header keeps only navigation and defers the rest t
   it('hides refresh, make default, event log and forget behind the overflow menu', () => {
     renderDetails({ device: makeDevice({ isDefault: false }) });
 
-    expect(screen.queryByRole('menuitem', { name: /refresh projects/i })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: /reconnect/i })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: /device actions/i }));
-    expect(screen.getByRole('menuitem', { name: /refresh projects/i })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: /reconnect/i })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: /make default/i })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: /event log/i })).toBeTruthy();
     expect(screen.getByRole('menuitem', { name: /forget device/i })).toBeTruthy();
@@ -185,7 +184,7 @@ describe('DeviceDetailsScreen header keeps only navigation and defers the rest t
 describe('DeviceDetailsScreen session list separates what is running from what is not', () => {
   it('shows active sessions immediately and collapses the rest behind a counted toggle', () => {
     const sessions = [makeSession('live-1', 'Running thing', 'live'), makeSession('done-1', 'Old thing', 'ended')];
-    renderDetails({ device: makeDevice({ deviceId: 'device-1' }), sessions });
+    renderDetails({ device: makeDevice(), sessions });
 
     expect(screen.getByText('Running thing')).toBeTruthy();
     expect(screen.queryByText('Old thing')).toBeNull();
@@ -219,12 +218,14 @@ describe('DeviceDetailsScreen session list separates what is running from what i
 
 describe('DeviceDetailsScreen workspaces', () => {
   it('shows readable workspace rows with path context, default state, and controlled expansion', () => {
-    const projects = Array.from({ length: 6 }, (_, index) => ({
+    const folders = Array.from({ length: 6 }, (_, index) => ({
       name: `Workspace ${index + 1}`,
       path: index === 1 ? '/Users/me/src/Workspace 2' : `C:\\work\\Workspace ${index + 1}`,
       isDefault: index === 0,
+      start: true,
+      files: true,
     }));
-    renderDetails({ device: makeDevice({ projects }) });
+    renderDetails({ device: makeDevice({ folders }) });
 
     expect(screen.getByRole('heading', { name: 'Copilot workspaces, 6 folders' })).toBeTruthy();
     expect(screen.queryByText('Folders registered on this laptop for starting sessions.')).toBeNull();
@@ -240,18 +241,21 @@ describe('DeviceDetailsScreen workspaces', () => {
   });
 
   it('collapses an expanded workspace list when navigating to another device', () => {
-    const projects = Array.from({ length: 5 }, (_, index) => ({
+    const folders = Array.from({ length: 5 }, (_, index) => ({
       name: `Workspace ${index + 1}`,
       path: `C:\\work\\Workspace ${index + 1}`,
+      isDefault: false,
+      start: true,
+      files: false,
     }));
-    const view = renderDetails({ device: makeDevice({ projects }) });
+    const view = renderDetails({ device: makeDevice({ folders }) });
     fireEvent.click(screen.getByRole('button', { name: /show all 5 workspaces/i }));
     expect(screen.getByText('Workspace 5')).toBeTruthy();
 
     view.rerender(
       <DeviceDetailsScreen
         {...view.props}
-        device={makeDevice({ channelId: 'chan-2', deviceId: 'device-2', projects })}
+        device={makeDevice({ channelId: 'chan-2', folders })}
       />,
     );
 
@@ -259,11 +263,11 @@ describe('DeviceDetailsScreen workspaces', () => {
     expect(screen.getByRole('button', { name: /show all 5 workspaces/i })).toBeTruthy();
   });
 
-  it('uses an actionable empty state instead of a missing-project placeholder', () => {
-    renderDetails({ device: makeDevice({ projects: [] }) });
+  it('uses an actionable empty state when the laptop allows no folders', () => {
+    renderDetails({ device: makeDevice({ folders: [] }) });
 
-    expect(screen.getByText('No Copilot workspaces configured')).toBeTruthy();
-    expect(screen.getByText(/weft add-project/i)).toBeTruthy();
+    expect(screen.getByText('No allowed folders yet')).toBeTruthy();
+    expect(screen.getByText(/Control Center/i)).toBeTruthy();
   });
 });
 
@@ -525,11 +529,11 @@ describe('DeviceDetailsScreen monitoring', () => {
 
   const utilityCapabilities = [DEVICE_CAPABILITY.MONITOR_V1, DEVICE_CAPABILITY.CLIPBOARD_V1, DEVICE_CAPABILITY.KEEP_AWAKE_V1];
 
-  function utilityDevice(overrides: Partial<ListenerDeviceState> = {}): ListenerDeviceState {
+  function utilityDevice(overrides: Partial<DeviceState> = {}): DeviceState {
     return makeDevice({ capabilities: utilityCapabilities, ...overrides });
   }
 
-  function powerHealth(power: Partial<DeviceSystemSnapshot>): NonNullable<ListenerDeviceState['cachedHealth']> {
+  function powerHealth(power: Partial<DeviceSystemSnapshot>): NonNullable<DeviceState['cachedHealth']> {
     return {
       capturedAt: Date.now(),
       effectiveIntervalMs: 10_000,
@@ -796,7 +800,7 @@ describe('DeviceDetailsScreen monitoring', () => {
       if (reason === 'unmount') view.unmount();
       else {
         const device = reason === 'disconnect' ? utilityDevice({ connected: false })
-          : reason === 'device switch' ? utilityDevice({ channelId: 'chan-2', deviceId: 'device-2' })
+          : reason === 'device switch' ? utilityDevice({ channelId: 'chan-2' })
             : utilityDevice({ capabilities: [DEVICE_CAPABILITY.MONITOR_V1] });
         view.rerender(<DeviceDetailsScreen {...view.props} device={device} />);
       }

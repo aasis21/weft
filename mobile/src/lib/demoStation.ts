@@ -1,11 +1,15 @@
 import {
-  SecureChannel, EVENT_TYPE, SUBTYPE, DEVICE_CAPABILITY, PAIR_KIND,
-  buildPairingPayload, createPairingGate, createLocalTransport, generateKeyPair,
-  randomChannelId, waitForPeer, projectList, terminalState, terminalSnapshot, terminalOutput,
-  type TerminalRequestMsg, type TerminalStateMsg, type TerminalSnapshotMsg,
+  SecureChannel, EVENT_TYPE, SUBTYPE, DEVICE_CAPABILITY, PAIR_KIND, LAUNCH_STATE, STATION_FRAME, STATION_STATUS,
+  _resetLocalBus, buildPairingPayload, createPairingGate, createLocalTransport, generateKeyPair,
+  parseSessionFrame, parseStationFrame, randomChannelId, sessionFrame, stationLaunch, stationPong, stationSnapshot,
+  waitForPeer, terminalState, terminalSnapshot, terminalOutput,
+  type EventEnvelope, type TerminalRequestMsg, type TerminalStateMsg, type TerminalSnapshotMsg,
 } from '@aasis21/weft-shared';
-import { pairSession } from './weftClient';
+import { pairStation, type StationLink, type StationPairing } from './weftClient';
+import { DEMO_CWD, DEMO_SESSION_ID, runDemoSession } from './demoSimulator';
 import { MAX_TERMINAL_SNAPSHOT_BYTES, terminalSnapshotPayloadBytes } from '@/session/runtime/terminalController';
+
+export const DEMO_LAPTOP_NAME = 'Demo laptop';
 
 type DemoSnapshotResult = { ok: true; snapshot: TerminalSnapshotMsg } | { ok: false; error: string };
 
@@ -29,8 +33,20 @@ export function boundDemoSnapshot(snapshot: TerminalSnapshotMsg): DemoSnapshotRe
   return { ok: true, snapshot: trim(low) };
 }
 
-/** An encrypted, in-process Station simulator, like the existing Copilot demo. No OS shell runs. */
-export async function startDemoStation() {
+export interface DemoStation {
+  pairing: StationPairing;
+  /** The phone's end of the demo Station channel. */
+  link: StationLink;
+  stop(): Promise<void>;
+}
+
+/**
+ * An encrypted, in-process Station with one scripted session and a simulated terminal. It speaks
+ * the real Station protocol, so the demo exercises the same phone runtime as a paired laptop.
+ * No laptop is involved and no OS shell runs.
+ */
+export async function startDemoStation(): Promise<DemoStation> {
+  _resetLocalBus();
   const channelId = randomChannelId();
   const keys = await generateKeyPair();
   const transport = createLocalTransport({ channelId });
@@ -42,12 +58,71 @@ export async function startDemoStation() {
     pairingGate: createPairingGate({ pairingToken: payload.token, expiresAt: payload.expiresAt }),
   });
   await transport.connect();
-  const { client, pairing } = await pairSession(payload, { transport: createLocalTransport({ channelId }) });
+  const { link, pairing } = await pairStation(payload, { transport: createLocalTransport({ channelId }) });
   const { key } = await peer;
   const station = new SecureChannel({
-    transport, key, identity: { channelId, sessionId: 'demo-station', senderId: 'demo', senderName: 'Demo laptop' },
+    transport, key, identity: { channelId, senderId: 'demo', senderName: DEMO_LAPTOP_NAME },
   });
   await station.connect();
+
+  const sessionHandlers = new Map<string, Set<(message: EventEnvelope) => void>>();
+  let stopSession: (() => void) | null = null;
+  const demoSession = {
+    sessionId: DEMO_SESSION_ID,
+    title: 'Demo session',
+    cwd: DEMO_CWD,
+    host: 'cli' as const,
+    connectedAt: Date.now(),
+  };
+  const snapshot = () => stationSnapshot({
+    stationVersion: import.meta.env.VITE_APP_VERSION ?? 'dev',
+    deviceName: DEMO_LAPTOP_NAME,
+    status: STATION_STATUS.ONLINE,
+    sessions: [demoSession],
+    folders: [{ path: DEMO_CWD, name: 'my-project', start: true, files: true, isDefault: true }],
+    capabilities: [DEVICE_CAPABILITY.TERMINAL_V1],
+  });
+  const unsubscribeStation = station.onEvent('station', (value) => {
+    const frame = parseStationFrame(value);
+    if (!frame) return;
+    switch (frame.eventSubtype) {
+      case STATION_FRAME.HELLO:
+        void station.send(snapshot() as never);
+        stopSession ??= runDemoSession({
+          send: (message) => station.send(sessionFrame(DEMO_SESSION_ID, message) as never),
+          onEvent: (eventType, handler) => {
+            const handlers = sessionHandlers.get(eventType) ?? new Set();
+            handlers.add(handler);
+            sessionHandlers.set(eventType, handlers);
+            return () => handlers.delete(handler);
+          },
+        });
+        return;
+      case STATION_FRAME.PING:
+        void station.send(stationPong(frame.id) as never);
+        return;
+      case STATION_FRAME.START:
+        void station.send(stationLaunch({
+          requestId: frame.requestId,
+          state: LAUNCH_STATE.FAILED,
+          reason: 'demo',
+          message: 'The demo laptop can’t start new sessions. Pair your laptop to start Copilot from here.',
+        }) as never);
+        return;
+      case STATION_FRAME.RESUME:
+        void station.send(stationLaunch(frame.sessionId === DEMO_SESSION_ID
+          ? { requestId: frame.requestId, state: LAUNCH_STATE.CONNECTED, sessionId: DEMO_SESSION_ID }
+          : { requestId: frame.requestId, state: LAUNCH_STATE.FAILED, reason: 'demo', message: 'This session is not on the demo laptop.' }) as never);
+        return;
+      default:
+        return;
+    }
+  });
+  const unsubscribeSessions = station.onEvent('session', (value) => {
+    const parsed = parseSessionFrame(value);
+    if (parsed?.sessionId !== DEMO_SESSION_ID) return;
+    for (const handler of [...(sessionHandlers.get(parsed.message.eventType) ?? [])]) handler(parsed.message);
+  });
   let state: TerminalStateMsg = {
     requestId: null, terminalId: null, status: 'closed', shell: 'Demo shell (simulated)',
     cwd: 'C:\\Demo', cols: 80, rows: 24, owner: 'phone', nextInputSeq: 1, error: null,
@@ -139,20 +214,22 @@ export async function startDemoStation() {
     }
   };
   let requests = Promise.resolve();
-  const unsubscribe = station.onEvent(EVENT_TYPE.CONTROL, (message) => {
-    if (message.eventSubtype === SUBTYPE.CONTROL.PROJECT_LIST_REQUEST) {
-      void station.send(projectList([], 'Demo laptop', undefined, [DEVICE_CAPABILITY.TERMINAL_V1]));
-    } else if (message.eventSubtype === SUBTYPE.CONTROL.TERMINAL_REQUEST) {
+  const unsubscribeControl = station.onEvent(EVENT_TYPE.CONTROL, (message) => {
+    if (message.eventSubtype === SUBTYPE.CONTROL.TERMINAL_REQUEST) {
       requests = requests.then(() => handle(message.msg as TerminalRequestMsg));
     }
   });
   return {
-    client, pairing,
+    pairing,
+    link,
     async stop(): Promise<void> {
-      unsubscribe();
+      stopSession?.();
+      unsubscribeStation();
+      unsubscribeSessions();
+      unsubscribeControl();
       await requests;
       await station.close();
-      await client.close();
+      await link.close();
     },
   };
 }

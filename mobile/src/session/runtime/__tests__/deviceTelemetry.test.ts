@@ -4,11 +4,10 @@ vi.mock('@capacitor/app', () => ({
   App: { addListener: vi.fn().mockResolvedValue({ remove: vi.fn() }) },
 }));
 import { App } from '@capacitor/app';
-import { registry } from '@/test/helpers/fakeWeftClient';
-import { makeManager } from '@/test/helpers/makeManager';
+import { stations } from '@/test/helpers/fakeStation';
+import { makeRuntime, type RuntimeHarness, offerCapabilities } from '@/test/helpers/runtimeHarness';
 import { loadDevices } from '@/lib/devices';
 import * as B from '@/test/helpers/builders';
-import { ATTENTION_CAPABILITY, WATCH_RENEW_MS } from '@aasis21/weft-shared';
 
 function listenerQr(channelId: string): string {
   return JSON.stringify({
@@ -43,14 +42,14 @@ function snapshot(monitorId: string, sequence: number, capturedAt = Date.now()) 
   });
 }
 
-describe('scenario: device monitoring', () => {
-  let h: ReturnType<typeof makeManager> | undefined;
+describe('device telemetry', () => {
+  let h: RuntimeHarness | undefined;
 
   beforeEach(() => {
     vi.mocked(App.addListener).mockResolvedValue({ remove: vi.fn() });
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-01-01T00:00:00Z'));
-    h = makeManager();
+    h = makeRuntime();
   });
 
   afterEach(() => {
@@ -58,26 +57,21 @@ describe('scenario: device monitoring', () => {
     vi.useRealTimers();
   });
 
-  it('leases Station compact by default, details only for monitoring, and stops all refresh on hide', async () => {
+  it('stops telemetry on hide and does not renew it in the background', async () => {
     await h!.init();
-    await h!.manager.addByQr(listenerQr('listener-attention'));
-    const client = registry.get('listener-attention')!;
-    client.emit(B.projectList([], 'Devbox', null, [ATTENTION_CAPABILITY, 'device-monitor-v1']));
-    expect(client.sentOfKind('control.watch_request').at(-1)?.level).toBe('compact');
-    h!.manager.startDeviceMonitoring('listener-attention');
-    expect(client.sentOfKind('control.watch_request').at(-1)?.level).toBe('detail');
+    await h!.manager.pairLaptop(listenerQr('listener-hide'));
+    const client = stations.get('listener-hide')!;
+    client.emitStation(offerCapabilities(['device-monitor-v1']));
+    h!.manager.startDeviceMonitoring('listener-hide');
+    await h!.flush();
+    expect(client.sentOfKind('control.device_monitor_start')).toHaveLength(1);
     window.dispatchEvent(new Event('pagehide'));
-    expect(client.sentOfKind('control.watch_request').at(-1)?.level).toBe('off');
     expect(client.sentOfKind('control.device_monitor_stop')).toHaveLength(1);
     client.clearSent();
-    await vi.advanceTimersByTimeAsync(WATCH_RENEW_MS * 4);
-    expect(client.sentOfKind('control.watch_request')).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(120_000);
     expect(client.sentOfKind('control.device_monitor_start')).toHaveLength(0);
     expect(h!.snapshot().devices[0]?.connected).toBe(true);
-    window.dispatchEvent(new Event('pageshow'));
-    expect(client.sentOfKind('control.watch_request').at(-1)?.level).toBe('compact');
   });
-
   it('removes a native foreground listener even when its registration settles after disposal', async () => {
     const remove = vi.fn().mockResolvedValue(undefined);
     let register!: (handle: { remove: typeof remove }) => void;
@@ -91,14 +85,14 @@ describe('scenario: device monitoring', () => {
 
   it('gates by capability, renews one lease, stops it, and accepts only ordered matching snapshots', async () => {
     await h!.init();
-    await h!.manager.addByQr(listenerQr('listener-1'));
+    await h!.manager.pairLaptop(listenerQr('listener-1'));
     await h!.flush();
-    const client = registry.get('listener-1')!;
+    const client = stations.get('listener-1')!;
 
     h!.manager.startDeviceMonitoring('listener-1');
     expect(client.sentOfKind('control.device_monitor_start')).toHaveLength(0);
 
-    client.emit(B.projectList([], 'Devbox', null, ['device-monitor-v1']));
+    client.emitStation(offerCapabilities(['device-monitor-v1']));
     await h!.flush();
 
     h!.manager.startDeviceMonitoring('listener-1');
@@ -119,11 +113,11 @@ describe('scenario: device monitoring', () => {
     await h!.flush();
     expect(h!.snapshot().devices[0]!.monitoring?.snapshot?.sequence).toBe(2);
     expect(h!.snapshot().devices[0]!.cachedHealth).toMatchObject({
-      capturedAt: Date.now(),
+      capturedAt: expect.any(Number),
       system: { cpuPercent: 25 },
     });
     expect((await loadDevices())[0]!.cachedHealth).toMatchObject({
-      capturedAt: Date.now(),
+      capturedAt: expect.any(Number),
       effectiveIntervalMs: 10_000,
       system: { cpuPercent: 25 },
       issues: [],

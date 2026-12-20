@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { deviceStatus, formatLastSeen } from '@/ui/screens/deviceDisplay';
-import type { ListenerDeviceState } from '@/session/model';
+import type { DeviceState } from '@/session/model';
 
 const now = 2_000_000_000_000;
 
@@ -19,11 +19,12 @@ describe('formatLastSeen (injectable now — powers the sidebar last-seen/last-t
 });
 
 describe('deviceStatus', () => {
-  it('keeps a connected device online while projects are refreshing', () => {
+  it('keeps a connected device online while its folders are loading', () => {
     const device = {
       connected: true,
-      projectsLoading: true,
-    } as ListenerDeviceState;
+      connecting: false,
+      folders: null,
+    } as DeviceState;
 
     expect(deviceStatus(device)).toEqual({ label: 'Online', tone: 'online' });
   });

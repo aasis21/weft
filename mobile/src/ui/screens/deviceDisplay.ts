@@ -1,13 +1,20 @@
-import type { ListenerDeviceState } from '@/session/model';
+import type { DeviceState } from '@/session/model';
 
-export function deviceLabel(device: ListenerDeviceState): string {
+export function deviceLabel(device: DeviceState): string {
   return device.name || `Device ${device.channelId.slice(0, 8)}`;
 }
 
-export function deviceStatus(device: ListenerDeviceState): { label: string; tone: 'online' | 'offline' | 'loading' } {
+export function deviceStatus(device: DeviceState): { label: string; tone: 'online' | 'offline' | 'loading' } {
   if (device.connected) return { label: 'Online', tone: 'online' };
-  if (device.projectsLoading) return { label: 'Connecting…', tone: 'loading' };
+  if (device.connecting) return { label: 'Connecting…', tone: 'loading' };
   return { label: 'Offline', tone: 'offline' };
+}
+
+/** The laptop's allowed folders, as a short count for device rows. */
+export function folderCountLabel(device: DeviceState): string {
+  if (!device.folders) return device.connected || device.connecting ? 'Loading folders…' : 'Folders appear when online';
+  const count = device.folders.length;
+  return count > 0 ? `${count} folder${count === 1 ? '' : 's'}` : 'No folders allowed yet';
 }
 
 export function formatLastSeen(ts?: number, now: number = Date.now()): string | null {
@@ -24,7 +31,7 @@ export function formatLastSeen(ts?: number, now: number = Date.now()): string | 
 
 /** Devices sorted online-first, then default, then most-recently-seen — used by both the
  *  single-device StartSessionScreen picker and the full DevicesScreen list. */
-export function sortDevices(devices: ListenerDeviceState[]): ListenerDeviceState[] {
+export function sortDevices(devices: DeviceState[]): DeviceState[] {
   return [...devices].sort(
     (a, b) =>
       Number(b.connected) - Number(a.connected) ||

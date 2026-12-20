@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '@capacitor/app';
 import {
   CLIPBOARD_MAX_BYTES, DEVICE_CAPABILITY, KEEP_AWAKE_MIN_MS, KEEP_AWAKE_MAX_MS,
-  clipboardResult, deviceSnapshot, keepAwakeStatus, projectList,
+  clipboardResult, deviceSnapshot, keepAwakeStatus,
   type KeepAwakeStatusMsg,
 } from '@aasis21/weft-shared';
-import { makeManager } from '@/test/helpers/makeManager';
+import { makeRuntime, type RuntimeHarness, offerCapabilities } from '@/test/helpers/runtimeHarness';
+import { stations } from '@/test/helpers/fakeStation';
 import { loadDevices } from '@/lib/devices';
 import { loadEventLog, saveEventLog, toDebugEvent } from '@/lib/eventLog';
 import { memoryPreferences, peekPreference } from '@/test/helpers/mockPreferences';
@@ -13,13 +14,13 @@ import { memoryPreferences, peekPreference } from '@/test/helpers/mockPreference
 const channelId = 'utility-station';
 const capabilities = [DEVICE_CAPABILITY.CLIPBOARD_V1, DEVICE_CAPABILITY.KEEP_AWAKE_V1];
 
-describe('scenario: explicit device utilities', () => {
-  let h: ReturnType<typeof makeManager>;
+describe('device utilities', () => {
+  let h: RuntimeHarness;
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-09-08T00:00:00Z'));
     vi.mocked(App.addListener).mockResolvedValue({ remove: vi.fn() });
-    h = makeManager();
+    h = makeRuntime();
   });
   afterEach(() => {
     h.dispose();
@@ -29,13 +30,13 @@ describe('scenario: explicit device utilities', () => {
   const device = () => h.snapshot().devices.find((item) => item.channelId === channelId)!;
   async function connect(flags: string[] = capabilities) {
     await h.init();
-    await h.manager.addByQr(JSON.stringify({
+    await h.manager.pairLaptop(JSON.stringify({
       v: 1, channelId, pub: 'public-station-key', kind: 'listener',
       transport: { kind: 'devtunnel', url: 'wss://relay.example.ms' },
     }));
     await h.flush();
-    const client = h.client(channelId);
-    client.emit(projectList([], 'Laptop', null, flags));
+    const client = stations.get(channelId)!;
+    client.emitStation(offerCapabilities(flags));
     await h.flush();
     const query = client.sentOfKind('control.keep_awake_status_request').at(-1);
     if (query && typeof query.requestId === 'string') client.emit(keepAwakeStatus(query.requestId));
@@ -52,7 +53,7 @@ describe('scenario: explicit device utilities', () => {
     h.manager.startDeviceKeepAwake(channelId, KEEP_AWAKE_MIN_MS);
     expect(device().keepAwake?.code).toBe('unsupported');
     expect(client.sentOfKind('control.keep_awake_start')).toHaveLength(0);
-    client.emit(projectList([], 'Laptop', null, [DEVICE_CAPABILITY.CLIPBOARD_V1]));
+    client.emitStation(offerCapabilities([DEVICE_CAPABILITY.CLIPBOARD_V1]));
     h.manager.readDeviceClipboard(channelId);
     expect(client.sentOfKind('control.clipboard_read')).toHaveLength(1);
     expect(client.sentOfKind('control.keep_awake_status_request')).toHaveLength(0);
@@ -233,7 +234,7 @@ describe('scenario: explicit device utilities', () => {
     const client = await connect();
     h.manager.openDeviceClipboard(channelId);
     h.manager.readDeviceClipboard(channelId);
-    client.emit(projectList([], 'Laptop', null, []));
+    client.emitStation(offerCapabilities([]));
     expect(device().clipboard).toBeUndefined();
     expect(device().keepAwake).toBeUndefined();
     h.manager.openDeviceClipboard(channelId);

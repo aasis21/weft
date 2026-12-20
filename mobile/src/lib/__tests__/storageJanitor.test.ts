@@ -1,17 +1,17 @@
 import { Preferences } from '@capacitor/preferences';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  STORAGE_SCHEMA_VERSION,
   estimateUsageChars,
+  migrateStorageSchema,
   saveCriticalPreference,
   sweepStorage,
   usageSnapshot,
 } from '@/lib/storageJanitor';
-import { loadPendingOperations, upsertPendingOperation, type PendingOperation } from '@/lib/pendingOperations';
-import { loadSessions, upsertSession, type StoredSession } from '@/lib/sessions';
-import type { StoredPairing } from '@/lib/storage';
+import { loadSessions, upsertSession, type SavedSession } from '@/lib/sessions';
 
-const TRANSCRIPT = (ch: string) => `weft.transcript.v1.${ch}`;
-const EVENTLOG = (ch: string) => `weft.eventlog.v1.${ch}`;
+const TRANSCRIPT = (ch: string) => `weft.transcript.v2.${ch}`;
+const EVENTLOG = (ch: string) => `weft.eventlog.v2.${ch}`;
 const PREF = (key: string) => `CapacitorStorage.${key}`;
 
 function simulateBrowserQuota(cap: number): void {
@@ -54,19 +54,8 @@ function putEventLog(ch: string, savedAt: number, size = 200): void {
   localStorage.setItem(EVENTLOG(ch), JSON.stringify({ v: 1, savedAt, events }));
 }
 
-function pairing(channelId: string): StoredPairing {
-  return {
-    channelId,
-    peerPublicKeyB64: `peer-${channelId}`,
-    publicKeyB64: `pub-${channelId}`,
-    privateKeyJwk: { kty: 'oct', k: `key-${channelId}` },
-    deviceId: `device-${channelId}`,
-    savedAt: 1,
-    transport: { kind: 'local' },
-  };
-}
-function session(channelId: string): StoredSession {
-  return { pairing: pairing(channelId), title: channelId, cwd: null, addedAt: 10, lastSeenAt: 10 };
+function session(sessionId: string): SavedSession {
+  return { key: `laptop:${sessionId}`, deviceChannelId: 'laptop', sessionId, title: sessionId, cwd: null, addedAt: 10 };
 }
 
 afterEach(() => {
@@ -75,7 +64,7 @@ afterEach(() => {
 
 describe('storageJanitor.sweepStorage', () => {
   it('evicts orphaned transcripts/event-logs but keeps live channels and precious keys', async () => {
-    localStorage.setItem('weft.sessions.v1', JSON.stringify({ sessions: [], lastActiveId: null }));
+    localStorage.setItem('weft.sessions.v2', JSON.stringify({ sessions: [], lastActiveKey: null }));
     localStorage.setItem('weft.devices.v1', 'devices');
     localStorage.setItem('weft.settings.v1', 'settings');
     putTranscript('live', 100);
@@ -91,7 +80,7 @@ describe('storageJanitor.sweepStorage', () => {
     expect(localStorage.getItem(TRANSCRIPT('live'))).toBeTruthy();
     expect(localStorage.getItem(EVENTLOG('live'))).toBeTruthy();
     // Precious keys are never touched.
-    expect(localStorage.getItem('weft.sessions.v1')).toBeTruthy();
+    expect(localStorage.getItem('weft.sessions.v2')).toBeTruthy();
     expect(localStorage.getItem('weft.devices.v1')).toBe('devices');
     expect(localStorage.getItem('weft.settings.v1')).toBe('settings');
   });
@@ -151,40 +140,16 @@ describe('storageJanitor.saveCriticalPreference', () => {
     // Simulate a real ~2500-char cap: a write throws while the OTHER keys already exceed it, and only
     // starts fitting once enough prunable weight is evicted.
     simulateBrowserQuota(2500);
-    await saveCriticalPreference('weft.sessions.v1', 'the-list', {
+    await saveCriticalPreference('weft.sessions.v2', 'the-list', {
       validChannelIds: [],
       protectChannelIds: [],
     });
 
-    expect(localStorage.getItem('weft.sessions.v1')).toBe('the-list');
+    expect(localStorage.getItem('weft.sessions.v2')).toBe('the-list');
     // Two oldest orphans were sacrificed to make room; the newest survives.
     expect(localStorage.getItem(TRANSCRIPT('orphan-1'))).toBeNull();
     expect(localStorage.getItem(TRANSCRIPT('orphan-2'))).toBeNull();
     expect(localStorage.getItem(TRANSCRIPT('orphan-3'))).toBeTruthy();
-  });
-
-  it('keeps pending operations and pairing under quota pressure from both browser cache copies', async () => {
-    const key = EVENTLOG('old-channel');
-    putEventLog('old-channel', 100, 2_000);
-    localStorage.setItem(PREF(key), localStorage.getItem(key)!);
-    localStorage.setItem(PREF('weft.pairing.v1'), 'saved-pairing');
-    localStorage.setItem(PREF(TRANSCRIPT('active')), JSON.stringify({ savedAt: 200, data: { pad: 'z'.repeat(300) } }));
-    const operation: PendingOperation = {
-      requestId: 'open-1', tempId: 'temp-1', kind: 'resume', deviceId: 'station-1',
-      spawnedFromDeviceId: 'station-1', projectName: 'weft', mode: 'default', createdAt: 100,
-      stage: 'delivered',
-    };
-    simulateBrowserQuota(5_300);
-
-    await upsertPendingOperation(operation);
-    expect(localStorage.getItem(PREF(key))).not.toBeNull();
-    await upsertPendingOperation({ ...operation, stage: 'launched', initialPrompt: 'x'.repeat(1_000) });
-
-    expect(await loadPendingOperations()).toEqual([{ ...operation, stage: 'launched', initialPrompt: 'x'.repeat(1_000) }]);
-    expect(localStorage.getItem(key)).toBeNull();
-    expect(localStorage.getItem(PREF(key))).toBeNull();
-    expect(localStorage.getItem(PREF('weft.pairing.v1'))).toBe('saved-pairing');
-    expect(localStorage.getItem(PREF(TRANSCRIPT('active')))).not.toBeNull();
   });
 });
 
@@ -199,7 +164,40 @@ describe('sessions.ts quota-safe write', () => {
     await upsertSession(session('ch1'));
 
     const loaded = await loadSessions();
-    expect(loaded.map((s) => s.pairing.channelId)).toEqual(['ch1']);
+    expect(loaded.sessions.map((s) => s.key)).toEqual(['laptop:ch1']);
     expect(localStorage.getItem(TRANSCRIPT('orphan'))).toBeNull();
+  });
+});
+
+describe('storage schema migration', () => {
+  it('wipes 0.2 session pairings, launch records, transcripts and event logs once, keeping laptops and settings', async () => {
+    localStorage.setItem('weft.sessions.v1', JSON.stringify({ sessions: [{ pairing: { channelId: 'old' } }] }));
+    localStorage.setItem('weft.pairing.v1', 'session-pairing');
+    localStorage.setItem('weft.pendingOperations.v1', '[]');
+    localStorage.setItem('weft.sessionAccess.v1', '{}');
+    localStorage.setItem('weft.transcript.v1.old', 'old-transcript');
+    await Preferences.set({ key: 'weft.eventlog.v1.old', value: 'old-events' });
+    localStorage.setItem('weft.devices.v1', 'devices');
+    localStorage.setItem('weft.settings.v1', 'settings');
+    putTranscript('laptop:new', 100);
+
+    expect(await migrateStorageSchema()).toBe(6);
+
+    for (const key of ['weft.sessions.v1', 'weft.pairing.v1', 'weft.pendingOperations.v1', 'weft.sessionAccess.v1', 'weft.transcript.v1.old']) {
+      expect(localStorage.getItem(key)).toBeNull();
+    }
+    expect((await Preferences.get({ key: 'weft.eventlog.v1.old' })).value).toBeNull();
+    expect(localStorage.getItem('weft.devices.v1')).toBe('devices');
+    expect(localStorage.getItem('weft.settings.v1')).toBe('settings');
+    expect(localStorage.getItem(TRANSCRIPT('laptop:new'))).toBeTruthy();
+    expect((await Preferences.get({ key: 'weft.storageSchema' })).value).toBe(String(STORAGE_SCHEMA_VERSION));
+  });
+
+  it('runs only once per schema version', async () => {
+    await migrateStorageSchema();
+    localStorage.setItem('weft.pairing.v1', 'written-later');
+
+    expect(await migrateStorageSchema()).toBe(0);
+    expect(localStorage.getItem('weft.pairing.v1')).toBe('written-later');
   });
 });

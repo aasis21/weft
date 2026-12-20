@@ -6,24 +6,20 @@ import { emptyTimeline, type TimelineState } from '@/lib/timeline';
 import type { SessionView } from '@/session/view';
 
 function session(
-  channelId: string,
+  key: string,
   title: string,
   addedAt: number,
-  opts: Partial<SessionView> & {
-    cwd?: string | null;
-    spawnedFromDeviceId?: string;
-    spawnedFromDeviceName?: string;
-  } = {},
+  opts: Partial<SessionView> & { cwd?: string | null; deviceChannelId?: string } = {},
 ): SessionView {
   return {
     meta: {
-      channelId,
+      key,
+      deviceChannelId: opts.deviceChannelId ?? 'laptop',
+      sessionId: key,
       title,
       cwd: opts.cwd ?? `C:\\repos\\${title}`,
       kind: 'live',
       addedAt,
-      spawnedFromDeviceId: opts.spawnedFromDeviceId,
-      spawnedFromDeviceName: opts.spawnedFromDeviceName,
     },
     status: opts.status ?? 'live',
     timeline: opts.timeline ?? emptyTimeline(),
@@ -32,7 +28,7 @@ function session(
     lastEventAt: opts.lastEventAt,
     events: opts.events ?? [],
     error: opts.error,
-    cold: opts.cold,
+    archived: opts.archived,
     pinned: opts.pinned,
   };
 }
@@ -112,9 +108,13 @@ describe('WeftDrawer', () => {
         sessions={[
           session('active', 'Review migration', 2_000, {
             cwd: 'C:\\repos\\axon',
-            spawnedFromDeviceName: 'Devbox',
+            deviceChannelId: 'devbox',
           }),
         ]}
+        devices={[{
+          channelId: 'devbox', name: 'Devbox', pub: 'pub', publicKeyB64: 'phone', privateKeyJwk: {},
+          transport: { kind: 'local' }, savedAt: 1, folders: [], connected: true, connecting: false, events: [],
+        }]}
         activeId="active"
         onSelect={vi.fn()}
         onAddSession={vi.fn()}
@@ -167,8 +167,8 @@ describe('WeftDrawer', () => {
       <WeftDrawer
         sessions={[
           session('live', 'Live One', 3_000, { status: 'live' }),
-          session('cold', 'Cold One', 2_000, { status: 'idle', cold: true, pinned: true }),
-          session('err', 'Broken One', 1_000, { status: 'live', error: 'unreachable' }),
+          session('cold', 'Cold One', 2_000, { status: 'live', archived: true, pinned: true }),
+          session('err', 'Broken One', 1_000, { status: 'offline' }),
         ]}
         activeId={null}
         onSelect={vi.fn()}
@@ -181,9 +181,8 @@ describe('WeftDrawer', () => {
       />,
     );
 
-    // Three group headers, one row each: Active (Live One), Offline (Broken One, error tone
-    // split out of Archived so a broken session is never buried with calm cold ones), Archived
-    // (Cold One).
+    // Three group headers, one row each: Active (Live One), Offline (Broken One, split out of
+    // Archived so an unreachable session is never buried with calm archived ones), Archived (Cold One).
     const activeHead = screen.getByText('Active', { selector: '.drawer-group-head' });
     const offlineHead = screen.getByText('Offline', { selector: '.drawer-group-head' });
     const archivedHead = screen.getByText('Archived', { selector: '.drawer-group-head' });
@@ -220,9 +219,9 @@ describe('WeftDrawer', () => {
     render(
       <WeftDrawer
         sessions={[
-          session('a', 'Alpha', 3_000, { status: 'idle' }),
-          session('b', 'Bravo', 2_000, { status: 'idle' }),
-          session('c', 'Charlie', 1_000, { status: 'idle', pinned: true }),
+          session('a', 'Alpha', 3_000, { status: 'live' }),
+          session('b', 'Bravo', 2_000, { status: 'live' }),
+          session('c', 'Charlie', 1_000, { status: 'live', pinned: true }),
         ]}
         activeId={null}
         onSelect={vi.fn()}
@@ -248,8 +247,8 @@ describe('WeftDrawer', () => {
     render(
       <WeftDrawer
         sessions={[
-          session('a', 'Alpha', 2_000, { status: 'idle' }),
-          session('b', 'Bravo', 1_000, { status: 'idle' }),
+          session('a', 'Alpha', 2_000, { status: 'live' }),
+          session('b', 'Bravo', 1_000, { status: 'live' }),
         ]}
         activeId={null}
         onSelect={vi.fn()}

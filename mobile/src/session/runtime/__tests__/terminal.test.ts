@@ -3,9 +3,8 @@ import {
   terminalState, terminalOutput, terminalSnapshot, terminalRequest,
   type TerminalStateMsg, type TerminalRequestMsg,
 } from '@aasis21/weft-shared';
-import { makeManager } from '@/test/helpers/makeManager';
-import { registry } from '@/test/helpers/fakeWeftClient';
-import { projectList } from '@/test/helpers/builders';
+import { makeRuntime, type RuntimeHarness, offerCapabilities } from '@/test/helpers/runtimeHarness';
+import { stations } from '@/test/helpers/fakeStation';
 import { saveEventLog, toDebugEvent } from '@/lib/eventLog';
 import { MAX_TERMINAL_SNAPSHOT_BYTES, terminalDimensions } from '@/session/runtime/terminalController';
 import { App } from '@capacitor/app';
@@ -20,20 +19,25 @@ const live: TerminalStateMsg = {
 };
 
 describe('device terminal runtime', () => {
-  let h: ReturnType<typeof makeManager>;
+  let h: RuntimeHarness;
   beforeEach(async () => {
     vi.mocked(App.addListener).mockResolvedValue({ remove: vi.fn() });
     vi.useFakeTimers();
-    h = makeManager();
+    h = makeRuntime();
     await h.init();
-    await h.manager.addByQr(qr);
+    await h.manager.pairLaptop(qr);
     await h.flush();
   });
   afterEach(() => { h.dispose(); vi.useRealTimers(); });
-  const client = () => registry.get('terminal-device')!;
+  const client = () => stations.get('terminal-device')!;
   const terminal = () => h.manager.terminal('terminal-device');
-  const requests = () => client().sent.filter((m) => m.eventSubtype === 'terminal_request')
-    .map((m) => m.msg as TerminalRequestMsg);
+  // Every link this laptop had: a reconnect opens a new one.
+  const requests = () => stations.forChannel('terminal-device').flatMap((link) => link.sent)
+    .filter((m) => m.eventSubtype === 'terminal_request').map((m) => m.msg as TerminalRequestMsg);
+  const reconnect = async () => {
+    client().drop();
+    await h.flush();
+  };
   const ack = (state: Partial<TerminalStateMsg> = {}) => client().emit(terminalState({
     ...live, requestId: requests().at(-1)!.requestId, ...state,
   }));
@@ -41,7 +45,7 @@ describe('device terminal runtime', () => {
     terminalId: 'shell-1', seq, data, cols: 80, rows: 24, truncated: false,
   }));
   const open = () => {
-    client().emit(projectList([], 'Laptop', null, ['device-terminal-v1']));
+    client().emitStation(offerCapabilities(['device-terminal-v1']));
     terminal().enter();
     terminal().open();
     ack();
@@ -53,7 +57,7 @@ describe('device terminal runtime', () => {
     terminal().open();
     expect(requests()).toHaveLength(0);
     expect(terminal().getSnapshot().error).toContain('terminal.enabled');
-    client().emit(projectList([], 'Laptop', null, ['device-terminal-v1']));
+    client().emitStation(offerCapabilities(['device-terminal-v1']));
     terminal().open();
     terminal().open();
     expect(requests().map((r) => r.action)).toEqual(['open']);
@@ -102,7 +106,7 @@ describe('device terminal runtime', () => {
   });
 
   it('handles an initial snapshot and output racing ahead of the correlated open state', () => {
-    client().emit(projectList([], 'Laptop', null, ['device-terminal-v1']));
+    client().emitStation(offerCapabilities(['device-terminal-v1']));
     terminal().enter();
     terminal().open();
     snapshot(4, 'early snapshot');
@@ -114,15 +118,14 @@ describe('device terminal runtime', () => {
     expect(terminal().canInput()).toBe(true);
   });
 
-  it('serializes direct input with correlated acknowledgements and never replays on reconnect', () => {
+  it('serializes direct input with correlated acknowledgements and never replays on reconnect', async () => {
     open();
     terminal().input('one\r');
     terminal().input('two\r');
     expect(requests().filter((r) => r.action === 'input')).toHaveLength(1);
     ack({ nextInputSeq: 2 });
     expect(requests().at(-1)).toMatchObject({ action: 'input', data: 'two\r', inputSeq: 2 });
-    client().setStatus('disconnected');
-    client().setStatus('connected');
+    await reconnect();
     expect(requests().at(-1)?.action).toBe('attach');
     ack({ nextInputSeq: 3 });
     snapshot(2);
@@ -173,11 +176,10 @@ describe('device terminal runtime', () => {
       .toEqual(['old', 'new']);
   });
 
-  it('natural exit is terminal and reconnect never creates or reexecutes a shell', () => {
+  it('natural exit is terminal and reconnect never creates or reexecutes a shell', async () => {
     open();
     client().emit(terminalState({ ...live, status: 'closed', owner: null }));
-    client().setStatus('disconnected');
-    client().setStatus('connected');
+    await reconnect();
     terminal().enter();
     expect(requests().map((r) => r.action)).toEqual(['open']);
     terminal().open();

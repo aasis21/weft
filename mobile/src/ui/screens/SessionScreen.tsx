@@ -1,12 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, JSX, TouchEvent as ReactTouchEvent } from 'react';
-import type { LifecycleStatusMsg, PromptAttachment, PromptDelivery, SessionMode } from '@aasis21/weft-shared';
+import type { PromptAttachment, PromptDelivery, SessionMode } from '@aasis21/weft-shared';
 import { SESSION_FILES_CAPABILITY } from '@aasis21/weft-shared';
 import type { WorkspaceCommand, WorkspaceData } from '@aasis21/weft-shared';
 import type { SessionView } from '@/session/view';
-import type { ListenerDeviceState } from '@/session/model';
-import { lifecycleFailureMessage, requiresTakeoverConfirmation } from '@/session/access/sessionAccess';
-import { RecoveryBar, recoveryReason, stationForSession, type RecoveryAction } from '@/ui/recovery/RecoveryBar';
+import type { DeviceState } from '@/session/model';
+import { StationStatusBar, stationNotice, type StationNoticeAction } from '@/ui/status/StationStatusBar';
 import { ChatThread } from '@/ui/thread/ChatThread';
 import { Composer } from '@/ui/composer/Composer';
 import { DebugPanel } from '@/ui/diagnostics/DebugPanel';
@@ -241,7 +240,7 @@ interface SessionScreenProps {
   onOpenDevices?(): void;
   /** #186 nav simplification: registered listener devices, surfaced in the drawer so picking one
    *  to start a session on doesn't need the separate Devices screen. */
-  devices?: ListenerDeviceState[];
+  devices?: DeviceState[];
   onStartOnDevice?(channelId: string): void;
   onOpenDeviceDetails?(channelId: string): void;
   onVoiceModeChange?(channelId: string, active: boolean): void;
@@ -251,19 +250,12 @@ interface SessionScreenProps {
   /** Ask the laptop for recent turns again from the thread menu. */
   onReloadHistory?(channelId: string): void;
   onArchiveSession?(channelId: string): void;
-  onReconnect(channelId: string): void;
-  /** One Reconnect: retry the link, then ask Station to reopen the session (LLD §7.3). */
-  onRecover?(channelId: string): void;
-  /** ✕ on the recovery bar. */
-  onCancelRecovery?(channelId: string): void;
-  /** "Take over" on the recovery bar (bound to Station's challenge). */
-  onConfirmRecoveryTakeover?(channelId: string): void;
-  /** Pull-to-refresh: linked → recent turns, otherwise recover. */
+  /** Reopen a session that closed on the laptop (Station resume). */
+  onResumeSession?(channelId: string): void;
+  /** Retry the laptop's channel now. */
+  onReconnectLaptop?(deviceChannelId: string): void;
+  /** Pull-to-refresh: reload a live thread, otherwise retry the laptop. */
   onRefresh?(channelId: string): void;
-  onConfirmTakeover?(requestId: string): Promise<LifecycleStatusMsg>;
-  sessionOperation?: LifecycleStatusMsg | null;
-  /** Re-issue the spawn/resume behind a failed placeholder card. */
-  onRetrySpawn?(channelId: string): void;
   onGoHome(): void;
   onLoadEarlier(): void;
 }
@@ -300,25 +292,14 @@ export function SessionScreen({
   onPinSession,
   onReloadHistory,
   onArchiveSession,
-  onReconnect,
-  onRecover,
-  onCancelRecovery,
-  onConfirmRecoveryTakeover,
+  onResumeSession,
+  onReconnectLaptop,
   onRefresh,
-  onConfirmTakeover,
-  sessionOperation,
-  onRetrySpawn,
   onGoHome,
   onLoadEarlier,
   onWorkspaceRequest,
 }: SessionScreenProps): JSX.Element {
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [resuming, setResuming] = useState(false);
-  const [resumeError, setResumeError] = useState<string | null>(null);
-  useEffect(() => {
-    setResuming(false);
-    setResumeError(null);
-  }, [activeId]);
   const [debugOpen, setDebugOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [workspaceRoute, setWorkspaceRoute] = useState<{ initial: 'files' | 'changes'; file?: string } | null>(null);
@@ -392,14 +373,14 @@ export function SessionScreen({
       }
 
       if ((event.ctrlKey || event.metaKey) && /^[1-9]$/.test(event.key)) {
-        // Same ordering as the docked sidebar (WeftDrawer): most recently scanned first.
+        // Same ordering as the docked sidebar (WeftDrawer): most recently added first.
         const ordered = [...sessions].sort(
-          (a, b) => (b.meta.scannedAt ?? b.meta.addedAt ?? 0) - (a.meta.scannedAt ?? a.meta.addedAt ?? 0),
+          (a, b) => (b.meta.addedAt ?? 0) - (a.meta.addedAt ?? 0),
         );
         const targetSession = ordered[Number(event.key) - 1];
         if (targetSession) {
           event.preventDefault();
-          onSelectSession(targetSession.meta.channelId);
+          onSelectSession(targetSession.meta.key);
         }
       }
     };
@@ -419,93 +400,17 @@ export function SessionScreen({
   // the controls so a decision isn't fired into a dead socket and silently lost (it would optimistically
   // dismiss, hang, then restore); the offline banner already explains the state (#90).
   const responsive = status === 'live';
-  const cold = active.cold === true;
-  // One recovery bar replaces the offline banner and its buttons (LLD §7.3): the row is derived from
-  // the session, its Station's reachability and any recover() run in flight.
-  const station = meta.kind === 'live' ? stationForSession(active, devices) : undefined;
-  const recovery = recoveryReason(active, { known: !!station, reachable: station?.connected === true });
-  const onRecoveryAction = (action: RecoveryAction): void => {
-    switch (action) {
-      case 'reconnect':
-      case 'try-again':
-      case 'resume':
-        if (onRecover) onRecover(activeId);
-        else onReconnect(activeId);
-        return;
-      case 'cancel':
-        onCancelRecovery?.(activeId);
-        return;
-      case 'take-over':
-        onConfirmRecoveryTakeover?.(activeId);
-        return;
-      case 'new-session':
-        if (onStartOnDevice && station) onStartOnDevice(station.channelId);
-        else onStartSession?.();
-        return;
-      case 'scan':
-        onAddSession();
-        return;
-      default:
-        return;
-    }
+  const device = devices?.find((d) => d.channelId === meta.deviceChannelId);
+  const notice = stationNotice(active, device, now);
+  const onNoticeAction = (action: StationNoticeAction): void => {
+    if (action === 'resume') onResumeSession?.(activeId);
+    else if (action === 'reconnect') onReconnectLaptop?.(meta.deviceChannelId);
+    else onAddSession();
   };
-  // A launch placeholder whose open request is waiting on a takeover confirmation (Start/Resume).
-  const takeoverStatus = sessionOperation && requiresTakeoverConfirmation(sessionOperation) ? sessionOperation : null;
-  const resumeFailure = resumeError ?? (takeoverStatus ? lifecycleFailureMessage(takeoverStatus) : null);
-  const confirmPlaceholderTakeover = async (): Promise<void> => {
-    if (resuming || !takeoverStatus || !onConfirmTakeover) return;
-    setResuming(true);
-    setResumeError(null);
-    try {
-      const result = await onConfirmTakeover(takeoverStatus.requestId);
-      if (result.outcome !== null && result.outcome !== 'done') setResumeError(lifecycleFailureMessage(result));
-    } catch (error) {
-      setResumeError(error instanceof Error ? error.message : 'Could not take over the session.');
-    } finally {
-      setResuming(false);
-    }
-  };
-  const offline = status === 'initializing' || status === 'connecting' || status === 'idle';
-  const spawnLabel = (() => {
-    const spawn = active.spawning;
-    if (!spawn) return `Starting your session…`;
-    const laptop = spawn.deviceName ? ` on ${spawn.deviceName}` : ' on the laptop';
-    switch (spawn.stage) {
-      case 'not-delivered':
-        return `Waiting to reach the laptop${spawn.deviceName ? ` (${spawn.deviceName})` : ''}…`;
-      case 'delivered':
-        return spawn.slow
-          ? `The request reached the laptop. It is still starting${laptop}…`
-          : `Request received. Starting${laptop}…`;
-      case 'launched':
-        return `The terminal started${laptop}. Waiting for Weft to become ready…`;
-      case 'ready':
-      case 'pairing':
-        return `The laptop is ready. Connecting your phone…`;
-      case 'pairing-failed':
-        return `The session started${laptop}, but the phone is not connected yet.`;
-      default:
-        return `Starting your session${laptop}…`;
-    }
-  })();
-  // Cold-idle (no socket) and warm-idle (socket alive) must read differently so the banner stops
-  // contradicting the header's "Quiet"/"Offline" (#127).
-  const offlineLabel =
-    status === 'initializing'
-      ? spawnLabel
-      : status === 'connecting'
-      ? 'Connecting to your session…'
-      : cold
-        ? 'Session offline — tap Reconnect to resume.'
-        : 'Session quiet — reconnecting automatically…';
-  // The initial connecting-skeleton is owned by LIVENESS (+ a bounded grace), not by whether a history
-  // reply has landed: a dead host never replies, so coupling the loader to the reply spins it forever.
-  // Show it only while the thread is genuinely empty AND we're connecting or in the brief post-Live
-  // settle window. The moment we hear the laptop we're ready (the composer is already enabled).
+  const connecting = status === 'connecting';
+  // The skeleton belongs to liveness plus a bounded grace, never to a reply that may not come.
   const threadEmpty = timeline.items.length === 0 && timeline.history.length === 0;
-  const initialLoading =
-    threadEmpty && (status === 'initializing' || status === 'connecting' || (status === 'live' && active.settling === true));
-  const latestAssistant =
+  const initialLoading = threadEmpty && (connecting || (status === 'live' && active.settling === true));  const latestAssistant =
     [...timeline.items].reverse().find((item) => item.kind === 'assistant') ?? null;
   const approveRequest = (requestId: string, optionId: string, isDeny: boolean): void => {
     vibrate(isDeny ? [8, 40, 8] : 10);
@@ -710,10 +615,9 @@ export function SessionScreen({
   useLeftEdgeSwipe(!isDesktopWide && !exploreOpen && !conflictingOverlayOpen, () => setDrawerOpen(true));
   const threadScrollRef = useRef<HTMLElement>(null);
   const pull = usePullToRefresh(threadScrollRef, () => {
-    // Linked → fetch recent turns; anything else runs the one Reconnect (LLD §7.3).
     if (onRefresh) onRefresh(activeId);
     else if (status === 'live') onReloadHistory?.(activeId);
-    else onReconnect(activeId);
+    else onReconnectLaptop?.(meta.deviceChannelId);
   }, !isDesktopWide && meta.kind !== 'demo');
 
   useEffect(() => {
@@ -912,10 +816,8 @@ export function SessionScreen({
           events={active.events}
           title={meta.title}
           detail={{
-            channelId: meta.channelId,
-            ...(meta.sessionId ? { sessionId: meta.sessionId } : {}),
-            ...(meta.channelHistory ? { channelHistory: meta.channelHistory } : {}),
-            ...(meta.transport ? { transport: meta.transport } : {}),
+            channelId: meta.deviceChannelId,
+            sessionId: meta.sessionId,
             senderId: getStableDeviceId(),
             addedAt: meta.addedAt,
             lastHeartbeat: active.timeline.lastHeartbeat ?? null,
@@ -923,13 +825,13 @@ export function SessionScreen({
             status: active.status,
             mode: active.timeline.mode,
             ...(active.pinned ? { pinned: true } : {}),
-            ...(active.cold ? { cold: true } : {}),
+            ...(active.archived ? { archived: true } : {}),
           }}
           onClose={() => setDebugOpen(false)}
         />
       ) : null}
 
-      {settingsOpen ? <SettingsScreen onClose={() => setSettingsOpen(false)} laptopVersion={meta.laptopVersion} onOpenDrawer={() => setDrawerOpen(true)} /> : null}
+      {settingsOpen ? <SettingsScreen onClose={() => setSettingsOpen(false)} laptopVersion={device?.appVersion} onOpenDrawer={() => setDrawerOpen(true)} /> : null}
 
       {voiceOpen ? (
         <VoiceModeOverlay
@@ -939,7 +841,7 @@ export function SessionScreen({
           intent={active.intent ?? null}
           thinkingSince={active.thinkingSince ?? null}
           toolActive={toolActive}
-          disabled={ended || offline}
+          disabled={ended}
           onPrompt={(text, delivery) => sendPrompt(text, undefined, delivery)}
           onInterrupt={onInterrupt}
           onActiveChange={handleVoiceModeActive}
@@ -962,8 +864,8 @@ export function SessionScreen({
           busy={agentBusy}
           intent={active.intent ?? null}
           thinkingSince={active.thinkingSince ?? null}
-          offline={offline}
-          offlineLabel={offlineLabel}
+          offline={connecting}
+          offlineLabel="Connecting to your laptop…"
           onRetry={onRetry}
           onLoadEarlier={onLoadEarlier}
           historyHasMore={timeline.historyHasMore}
@@ -975,35 +877,6 @@ export function SessionScreen({
       </main>
 
       <div className="composer-dock" ref={composerDockRef}>
-        {active.error && meta.kind !== 'live' ? (
-          <div className="ended-banner" role="alert">
-            <span>{active.error}</span>
-            {meta.kind === 'spawning' ? (
-              <>
-                {onRetrySpawn ? (
-                  <button type="button" className="reconnect-btn" onClick={() => onRetrySpawn(activeId)}>
-                    ↻ Try again
-                  </button>
-                ) : null}
-                <button type="button" className="reconnect-btn ghost" onClick={() => onRemoveSession(activeId)}>
-                  Dismiss
-                </button>
-              </>
-            ) : null}
-          </div>
-        ) : null}
-
-        {resumeFailure ? (
-          <div className="ended-banner" role="alert">
-            <span>{resumeFailure}</span>
-            {takeoverStatus && onConfirmTakeover ? (
-              <button type="button" className="reconnect-btn" disabled={resuming} onClick={() => void confirmPlaceholderTakeover()}>
-                Close it and open here
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-
         {timeline.approvals.length > 0 ? (
           <div
             className="approval-stack"
@@ -1149,21 +1022,11 @@ export function SessionScreen({
           </div>
         ) : null}
 
-        {recovery ? (
-          <RecoveryBar
-            reason={recovery}
-            deviceName={active.recovery?.deviceName ?? station?.name}
-            lastSeenAt={active.lastHeartbeatAt ?? active.lastEventAt ?? null}
-            doneVia={active.recovery?.doneVia}
-            canResume={!!station}
-            onAction={onRecoveryAction}
-          />
-        ) : null}
+        {notice ? <StationStatusBar notice={notice} onAction={onNoticeAction} /> : null}
 
         <Composer
           sessionId={activeId}
-          disabled={ended || offline}
-          {...(ended || offline ? { disabledReason: ended ? 'ended' as const : 'offline' as const } : {})}
+          disabled={ended}
           busy={agentBusy}
           mode={timeline.mode}
           {...(active.model ? { model: active.model } : {})}

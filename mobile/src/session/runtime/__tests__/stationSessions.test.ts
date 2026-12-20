@@ -1,0 +1,342 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  channelDown,
+  DENIAL_REASON,
+  LAUNCH_STATE,
+  STATION_FRAME,
+  STATION_STATUS,
+  stationDenied,
+  stationLaunch,
+  stationSessions,
+  stationStatus,
+} from '@aasis21/weft-shared';
+import { upsertDevice } from '@/lib/devices';
+import { loadSessions, upsertSession } from '@/lib/sessions';
+import { saveTranscript } from '@/lib/transcripts';
+import { fakeStationPairing, stations, weftClientMock } from '@/test/helpers/fakeStation';
+import { LAPTOP, makeRuntime, type RuntimeHarness } from '@/test/helpers/runtimeHarness';
+import { notificationSpies } from '@/test/helpers/mockNotifications';
+import * as B from '@/test/helpers/builders';
+
+describe('session runtime over the Station channel', () => {
+  let h: RuntimeHarness;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-20T10:00:00Z'));
+    h = makeRuntime();
+  });
+
+  afterEach(() => {
+    h.dispose();
+    vi.clearAllTimers();
+    vi.useRealTimers();
+  });
+
+  describe('pairing and the session list', () => {
+    it('pairs once, says hello, and lists every live session from the snapshot', async () => {
+      const station = await h.pairLaptop();
+      expect(station.stationFrames(STATION_FRAME.HELLO)).toHaveLength(1);
+
+      const a = await h.pair('s-a', { title: 'Fix login', cwd: 'C:\\repo' });
+      const b = await h.pair('s-b', { title: 'Write docs', cwd: 'C:\\docs' });
+
+      const device = h.snapshot().devices[0]!;
+      expect(device).toMatchObject({ channelId: LAPTOP, connected: true, name: 'Test laptop', appVersion: '0.3.0' });
+      expect(device.folders?.map((f) => f.path)).toEqual(['C:\\repo', 'C:\\docs']);
+      expect(h.byKey(a.key)).toMatchObject({ status: 'live', meta: { title: 'Fix login', cwd: 'C:\\repo', sessionId: 's-a' } });
+      expect(h.byKey(b.key)?.status).toBe('live');
+      expect(h.snapshot().activeId).toBe(a.key);
+
+      // The chat on screen streams everything; the other session only sends summaries.
+      expect(a.client.sentOfKind('control.watch_request').at(-1)).toMatchObject({ level: 'detail' });
+      expect(a.client.sentOfKind('control.catch_up_request')).toHaveLength(1);
+      expect(b.client.sentOfKind('control.watch_request').at(-1)).toMatchObject({ level: 'compact' });
+      expect(b.client.sentOfKind('control.catch_up_request')).toHaveLength(0);
+
+      const saved = await loadSessions();
+      expect(saved.sessions.map((s) => s.key).sort()).toEqual([a.key, b.key].sort());
+    });
+
+    it('routes each session stream to its own card only', async () => {
+      const a = await h.pair('s-a');
+      const b = await h.pair('s-b');
+
+      a.client.emit(B.assistantMessage('only for a', 'm1'));
+      h.station().emitSession('unknown', B.assistantMessage('nobody', 'm2'));
+      await h.flush();
+
+      expect(h.byKey(a.key)?.timeline.items.map((i) => i.kind === 'assistant' && i.text)).toEqual(['only for a']);
+      expect(h.byKey(b.key)?.timeline.items).toHaveLength(0);
+      expect(h.sessions()).toHaveLength(2);
+    });
+
+    it('marks a session closed when Station stops listing it, and brings it back when it returns', async () => {
+      const a = await h.pair('s-a');
+      await h.unlist('s-a');
+      expect(h.byKey(a.key)).toMatchObject({ status: 'ended' });
+      expect(notificationSpies().notifySessionEnded).toHaveBeenCalledTimes(1);
+      expect((await loadSessions()).sessions[0]?.endedAt).toEqual(expect.any(Number));
+
+      a.client.clearSent();
+      await h.pair('s-a');
+      expect(h.byKey(a.key)?.status).toBe('live');
+      expect(a.client.sentOfKind('control.watch_request')).toHaveLength(1);
+    });
+
+    it('shows a session that died without a goodbye as closed, with Resume', async () => {
+      const a = await h.pair('s-a');
+      a.client.emit(channelDown('Copilot exited.'));
+      await h.flush();
+      expect(h.byKey(a.key)).toMatchObject({ status: 'ended' });
+      await h.unlist('s-a');
+      expect(notificationSpies().notifySessionEnded).toHaveBeenCalledTimes(1);
+
+      const resumed = h.manager.resumeClosedSession(a.key);
+      await h.flush();
+      expect(h.station().stationFrames(STATION_FRAME.RESUME)).toMatchObject([{ sessionId: 's-a' }]);
+      void resumed;
+    });
+
+    it('applies the summary Station sends for a listed session', async () => {
+      const a = await h.pair('s-a', { title: 'First title' });
+      h.station().emitStation(stationSessions([{
+        sessionId: 's-a', title: 'Renamed on laptop', cwd: 'C:\\repo', busy: true, pendingApprovals: 2, pendingForms: 1,
+      }]));
+      await h.flush();
+
+      expect(h.byKey(a.key)).toMatchObject({ meta: { title: 'Renamed on laptop', cwd: 'C:\\repo' }, needsAttention: 3 });
+      expect(h.byKey(a.key)?.timeline.busy).toBe(true);
+    });
+  });
+
+  describe('laptop reachability', () => {
+    it('takes sessions offline with the Station status wording, then back up on the next snapshot', async () => {
+      const a = await h.pair('s-a');
+      h.station().emitStation(stationStatus(STATION_STATUS.WAITING_NETWORK));
+      stations.connectFailures = 1;
+      h.station().drop();
+      await h.flush();
+
+      expect(h.snapshot().devices[0]).toMatchObject({ connected: false, stationStatus: STATION_STATUS.WAITING_NETWORK });
+      expect(h.byKey(a.key)).toMatchObject({ status: 'offline', error: 'Laptop has no internet' });
+
+      await vi.advanceTimersByTimeAsync(2_000);
+      expect(h.snapshot().devices[0]?.connected).toBe(true);
+      expect(h.byKey(a.key)?.status).toBe('connecting');
+
+      await h.snapshotFrom();
+      expect(h.byKey(a.key)).toMatchObject({ status: 'live' });
+    });
+
+    it('queues a prompt typed while the laptop is offline and sends it once it is back', async () => {
+      const a = await h.pair('s-a');
+      stations.connectFailures = 1;
+      h.station().drop();
+      await h.flush();
+
+      await h.manager.sendPrompt(a.key, 'run the tests');
+      expect(h.byKey(a.key)?.timeline.items.at(-1)).toMatchObject({ text: 'run the tests', failed: true });
+
+      await vi.advanceTimersByTimeAsync(2_000);
+      await h.snapshotFrom();
+      const resent = h.station().session('s-a').sentOfKind('prompt.prompt');
+      expect(resent).toEqual([expect.objectContaining({ text: 'run the tests' })]);
+      expect(h.byKey(a.key)?.timeline.items.at(-1)).not.toHaveProperty('failed');
+    });
+
+    it('restores saved sessions on restart and reconnects every paired laptop', async () => {
+      await upsertDevice({ ...fakeStationPairing(LAPTOP), name: 'Desk', savedAt: 1 });
+      await upsertSession({ key: `${LAPTOP}:s-a`, deviceChannelId: LAPTOP, sessionId: 's-a', title: 'Alpha', cwd: null, addedAt: 1 });
+      await upsertSession({ key: `${LAPTOP}:s-b`, deviceChannelId: LAPTOP, sessionId: 's-b', title: 'Beta', cwd: null, addedAt: 2 });
+      await saveTranscript(`${LAPTOP}:s-a`, {
+        items: [{ kind: 'assistant', id: 'old', text: 'from before', ts: 1 }],
+        mode: 'interactive', cwd: null, title: 'Alpha', history: [], historyCursor: null,
+        historyHasMore: false, latestTurnIndex: null,
+      } as never);
+
+      await h.init();
+      expect(h.byKey(`${LAPTOP}:s-a`)?.timeline.items).toHaveLength(1);
+      expect(h.byKey(`${LAPTOP}:s-a`)?.status).toBe('connecting');
+      expect(stations.get(LAPTOP)?.stationFrames(STATION_FRAME.HELLO)).toHaveLength(1);
+
+      await h.pair('s-a');
+      expect(h.byKey(`${LAPTOP}:s-a`)?.status).toBe('live');
+      expect(h.byKey(`${LAPTOP}:s-b`)?.status).toBe('ended');
+    });
+  });
+
+  describe('starting and resuming sessions', () => {
+    it('starts Copilot in an allowed folder and opens the new session once it connects', async () => {
+      await h.pair('s-a');
+      const launched = h.manager.startSession(LAPTOP, { folder: 'C:\\repo', prompt: 'Summarize', permissionMode: 'allow-all' });
+      await h.flush();
+      const start = h.station().stationFrames(STATION_FRAME.START)[0]!;
+      expect(start).toMatchObject({ folder: 'C:\\repo', prompt: 'Summarize', permissionMode: 'allow-all' });
+
+      h.station().emitStation(stationLaunch({ requestId: String(start.requestId), state: LAUNCH_STATE.LAUNCHING }));
+      h.station().emitStation(stationLaunch({ requestId: String(start.requestId), state: LAUNCH_STATE.CONNECTED, sessionId: 's-new' }));
+      await expect(launched).resolves.toEqual({ ok: true, sessionKey: `${LAPTOP}:s-new` });
+      expect(h.snapshot().activeId).toBe(`${LAPTOP}:s-new`);
+      expect(h.active()?.meta.title).toBe('repo');
+
+      // A list computed just before the launch must not end the brand-new session.
+      h.station().emitStation(stationSessions([{ sessionId: 's-a' }]));
+      await h.flush();
+      expect(h.active()?.status).not.toBe('ended');
+      await h.pair('s-new', { title: 'Summarize the repo' });
+      expect(h.active()).toMatchObject({ status: 'live', meta: { title: 'Summarize the repo' } });
+    });
+
+    it('reports a failed launch with its message', async () => {
+      await h.pairLaptop();
+      await h.snapshotFrom();
+      const launched = h.manager.startSession(LAPTOP, { folder: 'C:\\repo' });
+      await h.flush();
+      const start = h.station().stationFrames(STATION_FRAME.START)[0]!;
+      h.station().emitStation(stationLaunch({
+        requestId: String(start.requestId), state: LAUNCH_STATE.FAILED, reason: 'extensions',
+        message: 'Copilot started without loading extensions.',
+      }));
+
+      await expect(launched).resolves.toEqual({ ok: false, message: 'Copilot started without loading extensions.' });
+      expect(h.sessions()).toHaveLength(0);
+    });
+
+    it('explains a policy denial in plain words', async () => {
+      const a = await h.pair('s-a');
+      const launched = h.manager.startSession(LAPTOP, { folder: 'C:\\secret' });
+      await h.flush();
+      const start = h.station().stationFrames(STATION_FRAME.START)[0]!;
+      h.station().emitStation(stationDenied({ request: 'start', reason: DENIAL_REASON.FOLDER_NOT_ALLOWED, requestId: String(start.requestId) }));
+      await expect(launched).resolves.toEqual({
+        ok: false, message: "Not allowed on this laptop: folder not in Weft's allowed folders",
+      });
+
+      h.station().emitStation(stationDenied({ request: 'workspace_request', reason: DENIAL_REASON.FILES_NOT_ALLOWED, sessionId: 's-a' }));
+      const terminal = h.manager.terminal(LAPTOP);
+      h.station().emitStation(stationDenied({ request: 'terminal', reason: DENIAL_REASON.TERMINAL_DISABLED }));
+      await h.flush();
+      expect(h.byKey(a.key)?.timeline.items.at(-1)).toMatchObject({
+        kind: 'notice', text: 'Not allowed on this laptop: file sharing is off for this folder',
+      });
+      expect(terminal.getSnapshot().error).toBe('Not allowed on this laptop: the terminal is turned off');
+    });
+
+    it('resumes a session that closed on the laptop from its own screen', async () => {
+      const a = await h.pair('s-a');
+      await h.unlist('s-a');
+      const resumed = h.manager.resumeClosedSession(a.key);
+      await h.flush();
+      const resume = h.station().stationFrames(STATION_FRAME.RESUME)[0]!;
+      expect(resume).toMatchObject({ sessionId: 's-a' });
+      expect(h.byKey(a.key)?.launch).toMatchObject({ state: 'launching' });
+
+      h.station().emitStation(stationLaunch({ requestId: String(resume.requestId), state: LAUNCH_STATE.TIMEOUT }));
+      await resumed;
+      expect(h.byKey(a.key)?.launch).toMatchObject({ state: 'failed', message: expect.stringMatching(/did not start/) });
+
+      const again = h.manager.resumeClosedSession(a.key);
+      await h.flush();
+      const retry = h.station().stationFrames(STATION_FRAME.RESUME)[1]!;
+      h.station().emitStation(stationLaunch({ requestId: String(retry.requestId), state: LAUNCH_STATE.CONNECTED, sessionId: 's-a' }));
+      await again;
+      await h.pair('s-a');
+      expect(h.byKey(a.key)).toMatchObject({ status: 'live' });
+      expect(h.byKey(a.key)?.launch).toBeUndefined();
+    });
+
+    it('opens an already live session instead of resuming it again', async () => {
+      const a = await h.pair('s-a');
+      await h.pair('s-b');
+      h.manager.setActive(`${LAPTOP}:s-b`);
+
+      await expect(h.manager.resumeSession(LAPTOP, { sessionId: 's-a' })).resolves.toEqual({ ok: true, sessionKey: a.key });
+      expect(h.snapshot().activeId).toBe(a.key);
+      expect(h.station().stationFrames(STATION_FRAME.RESUME)).toHaveLength(0);
+    });
+  });
+
+  describe('session housekeeping', () => {
+    it('keeps a removed session hidden while the laptop still lists it', async () => {
+      const a = await h.pair('s-a');
+      await h.pair('s-b');
+      await h.manager.remove(a.key);
+      expect(h.byKey(a.key)).toBeUndefined();
+      expect(a.client.sentOfKind('control.watch_request').at(-1)).toMatchObject({ level: 'off' });
+
+      await h.pair('s-b');
+      expect(h.byKey(a.key)).toBeUndefined();
+
+      await h.unlist('s-a');
+      await h.snapshotFrom();
+      await h.pair('s-a');
+      expect(h.byKey(a.key)?.status).toBe('live');
+    });
+
+    it('archives a session (no streaming) until it is opened again', async () => {
+      const a = await h.pair('s-a');
+      await h.pair('s-b');
+      h.manager.archive(a.key);
+      await h.flush();
+      expect(h.byKey(a.key)?.archived).toBe(true);
+      expect(a.client.sentOfKind('control.watch_request').at(-1)).toMatchObject({ level: 'off' });
+
+      h.manager.setActive(a.key);
+      await h.flush();
+      expect(h.byKey(a.key)?.archived).toBeUndefined();
+      expect(a.client.sentOfKind('control.watch_request').at(-1)).toMatchObject({ level: 'detail' });
+    });
+
+    it('forgets a laptop: tells its Station, closes the channel and drops its sessions', async () => {
+      await h.pair('s-a');
+      const station = h.station();
+      await h.manager.forgetDevice(LAPTOP);
+
+      expect(station.sentOfKind('control.forget_device')).toHaveLength(1);
+      expect(station.closed).toBe(true);
+      expect(h.sessions()).toHaveLength(0);
+      expect(h.snapshot().devices).toHaveLength(0);
+    });
+
+    it('refuses an eleventh laptop', async () => {
+      for (let i = 0; i < 10; i += 1) await h.pairLaptop(`laptop-${i}`);
+      await expect(h.manager.pairLaptop('laptop-10')).rejects.toThrow(/10 laptops/);
+    });
+  });
+
+  it('alerts for approvals waiting in a session that is not on screen', async () => {
+    await h.pair('s-a');
+    const b = await h.pair('s-b');
+    b.client.emit(B.sessionStatus({ busy: true, epoch: 'e', cursor: 1, pendingApprovals: 1, pendingForms: 0 }));
+    await h.flush();
+
+    expect(notificationSpies().notifyWaitingOnYou).toHaveBeenCalledWith('approval', expect.any(String));
+    expect(h.byKey(b.key)?.needsAttention).toBe(1);
+  });
+
+  describe('demo', () => {
+    it('runs the in-app demo laptop over the real Station protocol', async () => {
+      const real = await vi.importActual<typeof import('@/lib/weftClient')>('@/lib/weftClient');
+      vi.spyOn(weftClientMock, 'pairStation').mockImplementation(real.pairStation as never);
+      // The demo pairs and streams with real crypto and real delays, so it runs on real time.
+      vi.useRealTimers();
+      await h.init();
+      const channelId = await h.manager.addDemo();
+      const demo = await vi.waitFor(() => {
+        const session = h.sessions().find((s) => s.meta.deviceChannelId === channelId);
+        if (session?.status !== 'live') throw new Error('demo session not live yet');
+        return session;
+      }, { timeout: 4_000, interval: 20 });
+      expect(h.snapshot().devices.find((d) => d.channelId === channelId)).toMatchObject({ connected: true, demo: true });
+
+      await h.manager.sendPrompt(demo.meta.key, 'Show me around');
+      await vi.waitFor(() => {
+        if (!h.byKey(demo.meta.key)?.timeline.items.some((item) => item.kind === 'assistant')) throw new Error('no reply yet');
+      }, { timeout: 10_000, interval: 50 });
+
+      await h.manager.forgetDevice(channelId);
+      expect(h.sessions().some((s) => s.meta.deviceChannelId === channelId)).toBe(false);
+    }, 20_000);
+  });
+});

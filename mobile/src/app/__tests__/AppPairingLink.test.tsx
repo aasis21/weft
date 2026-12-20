@@ -5,18 +5,17 @@ import { buildPairingPayload, encodePairingLink } from '@aasis21/weft-shared';
 import App from '@/app/App';
 
 const runtime = vi.hoisted(() => ({
-  addByQr: vi.fn(async (_raw: string) => 'channel-1'),
+  pairLaptop: vi.fn(async (_raw: string) => 'channel-1'),
   snapshot: { ready: true, activeId: null, sessions: [], devices: [] },
 }));
 
 vi.mock('@/session/runtime/instance', () => ({
-  sessionAccess: { init: () => Promise.resolve() },
   sessionRuntime: {
     setChatVisible: vi.fn(),
     subscribe: () => () => {},
     getSnapshot: () => runtime.snapshot,
     init: () => Promise.resolve(),
-    addByQr: runtime.addByQr,
+    pairLaptop: runtime.pairLaptop,
   },
 }));
 
@@ -46,11 +45,11 @@ const payload = buildPairingPayload({
 
 afterEach(() => {
   window.history.replaceState(null, '', '/');
-  runtime.addByQr.mockClear();
+  runtime.pairLaptop.mockClear();
 });
 
 beforeEach(() => {
-  runtime.addByQr.mockResolvedValue('channel-1');
+  runtime.pairLaptop.mockResolvedValue('channel-1');
 });
 
 describe('App /pair route', () => {
@@ -66,7 +65,7 @@ describe('App /pair route', () => {
     expect(window.location.hash).toBe('');
     await user.click(screen.getByRole('button', { name: 'Pair link' }));
     await connect.result;
-    expect(runtime.addByQr).toHaveBeenCalledWith(JSON.stringify(payload));
+    expect(runtime.pairLaptop).toHaveBeenCalledWith(JSON.stringify(payload));
   });
 
   it('leaves normal paths alone', async () => {
@@ -83,10 +82,10 @@ describe('App /pair route', () => {
     render(<App />);
     await user.click(await screen.findByRole('button', { name: 'Pair garbage' }));
     await expect(connect.result).rejects.toThrow(/invalid pairing payload/);
-    expect(runtime.addByQr).not.toHaveBeenCalled();
+    expect(runtime.pairLaptop).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Pair JSON' }));
     await connect.result;
-    expect(runtime.addByQr).toHaveBeenCalledWith(JSON.stringify(payload));
+    expect(runtime.pairLaptop).toHaveBeenCalledWith(JSON.stringify(payload));
     await waitFor(() => expect(window.location.pathname).toBe('/'));
   });
 });

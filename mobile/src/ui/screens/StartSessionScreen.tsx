@@ -1,15 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { JSX, KeyboardEvent } from 'react';
 import { WeftMenuTile } from '@/ui/brand/WeftMark';
-import type { LifecycleStatusMsg, SessionListSort, SpawnMode, StoredSession } from '@aasis21/weft-shared';
-import type { DeviceSessionListCache, ListenerDeviceState } from '@/session/model';
+import type { SessionListSort, SpawnMode, StoredSession } from '@aasis21/weft-shared';
+import type { DeviceSessionListCache, DeviceState } from '@/session/model';
 import type { SessionView } from '@/session/view';
-import {
-  lifecycleFailureMessage,
-  openFailed,
-  requiresTakeoverConfirmation,
-  type SessionOpenIntent,
-} from '@/session/access/sessionAccess';
+import type { LaunchOutcome } from '@/session/runtime/sessionRuntime';
 import { deviceLabel, deviceStatus, formatLastSeen, sortDevices } from '@/ui/screens/deviceDisplay';
 import { sessionListScopeKey } from '@/session/model';
 import { WeftDrawer } from '@/ui/sessions/WeftDrawer';
@@ -23,15 +18,17 @@ import { PullIndicator, swipeDownToHideKeyboard, useLeftEdgeSwipe, usePullToRefr
 export type StartMode = 'new' | 'resume';
 
 interface StartSessionScreenProps {
-  devices: ListenerDeviceState[];
+  devices: DeviceState[];
   /** Preselect a device (e.g. arriving from a device row) instead of the top of the sorted list. */
   initialChannelId?: string | undefined;
   initialMode?: StartMode;
   initialMessage?: string;
   onDraftChange?(message: string): void;
   onConnectDevice(channelId: string): void;
-  onOpen(intent: SessionOpenIntent): Promise<LifecycleStatusMsg>;
-  onConfirmTakeover(requestId: string): Promise<LifecycleStatusMsg>;
+  /** Start Copilot in an allowed folder; resolves when the session is connected or the launch fails. */
+  onStart(intent: StartIntent): Promise<LaunchOutcome>;
+  /** Resume a saved session from the laptop's Copilot store. */
+  onResume(intent: ResumeIntent): Promise<LaunchOutcome>;
   /** Pull the folder's recent CLI/app sessions from the device. */
   onRefreshSessions(channelId: string, cwd?: string | null, sort?: SessionListSort): void;
   onScanListener(): void;
@@ -46,6 +43,20 @@ interface StartSessionScreenProps {
   onGoHome(): void;
 }
 
+export interface StartIntent {
+  deviceChannelId: string;
+  folder: string;
+  prompt: string | null;
+  permissionMode: SpawnMode;
+}
+
+export interface ResumeIntent {
+  deviceChannelId: string;
+  sessionId: string;
+  title: string | null;
+  cwd: string | null;
+}
+
 /** The composer grows with its text up to this share of the screen; the session list gives way. */
 const MAX_COMPOSER_SHARE = 0.4;
 
@@ -56,8 +67,8 @@ export function StartSessionScreen({
   initialMessage = '',
   onDraftChange,
   onConnectDevice,
-  onOpen,
-  onConfirmTakeover,
+  onStart,
+  onResume,
   onRefreshSessions,
   onScanListener,
   onManageDevices,
@@ -70,7 +81,7 @@ export function StartSessionScreen({
   onGoHome,
 }: StartSessionScreenProps): JSX.Element {
   const [selectedId, setSelectedId] = useState<string>(initialChannelId ?? '');
-  const [projectName, setProjectName] = useState('');
+  const [selectedFolder, setSelectedFolder] = useState('');
   // Starts from the selected laptop's configured preference; a choice here wins until the device changes.
   const [mode, setMode] = useState<SpawnMode>('default');
   const modeTouchedRef = useRef(false);
@@ -80,7 +91,6 @@ export function StartSessionScreen({
   const [busy, setBusy] = useState(false);
   const [openingId, setOpeningId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [blocked, setBlocked] = useState<LifecycleStatusMsg | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -98,7 +108,8 @@ export function StartSessionScreen({
 
   const sortedDevices = sortDevices(devices);
   const selected = sortedDevices.find((d) => d.channelId === selectedId) ?? sortedDevices[0] ?? null;
-  const project = selected?.projects.find((p) => p.name === projectName) ?? null;
+  const startFolders = (selected?.folders ?? []).filter((folder) => folder.start);
+  const project = startFolders.find((folder) => folder.path === selectedFolder) ?? null;
   const folderPath = project?.path ?? null;
   const listScopeKey = sessionListScopeKey(folderPath, sort);
   const cachedList = selected?.sessionLists?.[listScopeKey];
@@ -167,12 +178,13 @@ export function StartSessionScreen({
 
   useEffect(() => {
     if (!selected) return;
-    const fallback = selected.projects.find((p) => p.name === selected.lastProjectName)
-      ?? selected.projects.find((p) => p.isDefault)
-      ?? selected.projects[0];
-    setProjectName((current) =>
-      selected.projects.some((p) => p.name === current) ? current : fallback?.name ?? '');
-  }, [selected?.channelId, selected?.projects, selected?.lastProjectName]);
+    const folders = (selected.folders ?? []).filter((folder) => folder.start);
+    const fallback = folders.find((folder) => folder.path === selected.lastFolderPath)
+      ?? folders.find((folder) => folder.isDefault)
+      ?? folders[0];
+    setSelectedFolder((current) =>
+      folders.some((folder) => folder.path === current) ? current : fallback?.path ?? '');
+  }, [selected?.channelId, selected?.folders, selected?.lastFolderPath]);
 
   // Past sessions are limited to registered folders: the list always follows the folder a new
   // session would start in. The matching in-memory snapshot stays visible while this refreshes.
@@ -232,20 +244,13 @@ export function StartSessionScreen({
   folderSessions.sort((a, b) => (sessionTime(b) ?? 0) - (sessionTime(a) ?? 0));
   const liveBySessionId = new Map<string, SessionView>();
   for (const s of sessions) {
-    if (s.meta.sessionId) liveBySessionId.set(s.meta.sessionId, s);
+    if (s.meta.deviceChannelId === selected?.channelId) liveBySessionId.set(s.meta.sessionId, s);
   }
 
-  const applyStatus = (status: LifecycleStatusMsg): void => {
-    if (requiresTakeoverConfirmation(status)) {
-      setError(lifecycleFailureMessage(status));
-      setBlocked(status);
-      setBusy(false);
-      setOpeningId(null);
-      return;
-    }
-    if (!openFailed(status)) return;
-    setError(lifecycleFailureMessage(status));
-    setBlocked(null);
+  /** A launch that succeeded closes this screen (the parent opens the session); keep it open on failure. */
+  const finish = (outcome: LaunchOutcome): void => {
+    if (outcome.ok) return;
+    setError(outcome.message);
     setBusy(false);
     setOpeningId(null);
   };
@@ -257,22 +262,20 @@ export function StartSessionScreen({
   };
 
   const online = Boolean(selected?.connected);
-  const canStart = !busy && online && Boolean(projectName) && !selected?.projectsLoading;
+  const canStart = !busy && online && Boolean(folderPath);
 
   const submitNew = async (): Promise<void> => {
-    if (!selected || !canStart) return;
+    if (!selected || !canStart || !folderPath) return;
     setBusy(true);
     setError(null);
-    setBlocked(null);
-    const initialPrompt = message.trim();
+    const prompt = message.trim();
     try {
       // The draft stays in state until the screen closes, so a refused launch keeps the text.
-      applyStatus(await onOpen({
+      finish(await onStart({
         deviceChannelId: selected.channelId,
-        target: { kind: 'new', projectName },
-        mode,
-        name: null,
-        ...(initialPrompt ? { initialPrompt } : {}),
+        folder: folderPath,
+        prompt: prompt || null,
+        permissionMode: mode,
       }));
     } catch (err) {
       fail(err, 'Could not start the session.');
@@ -284,32 +287,17 @@ export function StartSessionScreen({
     setBusy(true);
     setOpeningId(stored.sessionId);
     setError(null);
-    setBlocked(null);
     try {
-      applyStatus(await onOpen({
+      finish(await onResume({
         deviceChannelId: selected.channelId,
-        target: { kind: 'existing', storeAuthority: null, sessionId: stored.sessionId },
-        mode,
-        title: stored.title || stored.cwd,
+        sessionId: stored.sessionId,
+        title: stored.title || null,
         cwd: stored.cwd,
       }));
     } catch (err) {
       fail(err, 'Could not open the session.');
     }
   };
-
-  const submitTakeover = async (): Promise<void> => {
-    if (!blocked) return;
-    setBusy(true);
-    setError(null);
-    try {
-      applyStatus(await onConfirmTakeover(blocked.requestId));
-    } catch (err) {
-      fail(err, 'Could not take over the session.');
-    }
-  };
-
-  const canTakeOver = blocked ? requiresTakeoverConfirmation(blocked) : false;
   const status = selected ? deviceStatus(selected) : null;
   const lastSeen = selected ? formatLastSeen(selected.lastSeenAt, now) : null;
   const hasText = message.trim().length > 0;
@@ -521,7 +509,7 @@ export function StartSessionScreen({
         {sortedDevices.length === 0 ? (
           <section className="session-join-scanner start-empty">
             <p className="session-join-hint start-empty-explainer">
-              A <strong>device</strong> is a laptop running <code>weft start</code>. Pair one here,
+              A <strong>device</strong> is a laptop with Weft installed. Pair it once here,
               then start <strong>sessions</strong> (live Copilot runs) on it from your phone.
             </p>
             <p>No devices saved yet.</p>
@@ -552,19 +540,18 @@ export function StartSessionScreen({
                 </svg>
                 <select
                   aria-label="Folder"
-                  value={projectName}
-                  disabled={!selected || selected.projects.length === 0}
+                  value={folderPath ?? ''}
+                  disabled={!selected || startFolders.length === 0}
                   onChange={(e) => {
-                    setProjectName(e.currentTarget.value);
+                    setSelectedFolder(e.currentTarget.value);
                     setError(null);
-                    setBlocked(null);
                   }}
                 >
-                  {selected && selected.projects.length === 0 ? (
-                    <option value="">{selected.projectsLoading ? 'Loading folders…' : 'No folders'}</option>
+                  {selected && startFolders.length === 0 ? (
+                    <option value="">{selected.folders === null ? 'Loading folders…' : 'No folders'}</option>
                   ) : null}
-                  {selected?.projects.map((p) => (
-                    <option key={p.name} value={p.name}>{p.name}</option>
+                  {startFolders.map((folder) => (
+                    <option key={folder.path} value={folder.path}>{folder.name}</option>
                   ))}
                 </select>
               </label>
@@ -710,11 +697,6 @@ export function StartSessionScreen({
             {error ? (
               <div className="error-banner start-error">
                 <span>{error}</span>
-                {canTakeOver ? (
-                  <button type="button" className="session-link-btn" disabled={busy} onClick={() => void submitTakeover()}>
-                    Close it and open here
-                  </button>
-                ) : null}
               </div>
             ) : null}
             {selected?.error ? <p className="error-banner">{selected.error}</p> : null}

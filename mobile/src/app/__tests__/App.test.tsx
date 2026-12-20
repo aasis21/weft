@@ -44,13 +44,6 @@ const runtime = vi.hoisted(() => {
 vi.mock('@/session/runtime/instance', () => {
   const noOp = vi.fn();
   return {
-    sessionAccess: {
-      init: () => Promise.resolve(),
-      cancel: noOp,
-      open: noOp,
-      confirmTakeover: noOp,
-      retry: noOp,
-    },
     sessionRuntime: {
       setChatVisible: runtime.setChatVisible,
       subscribe: () => () => {},
@@ -72,7 +65,6 @@ vi.mock('@/session/runtime/instance', () => {
       pin: noOp,
       reloadHistory: noOp,
       archive: noOp,
-      reconnect: noOp,
     },
   };
 });
@@ -148,8 +140,8 @@ describe('App Explore layering', () => {
       transport: { kind: 'local' },
       connected: true,
       isDefault: true,
-      projectsLoading: false,
-      projects: [{ name: 'repo', path: 'C:\\repo', isDefault: true }],
+      connecting: false,
+      folders: [{ name: 'repo', path: 'C:\\repo', isDefault: true, start: true, files: true }],
       events: [],
     }] as never[];
     try {

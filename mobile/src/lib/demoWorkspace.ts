@@ -1,5 +1,6 @@
 import { validWorkspaceRequest, workspaceResult, WORKSPACE_LIMITS } from '@aasis21/weft-shared';
-import type { SecureChannel, WorkspaceData } from '@aasis21/weft-shared';
+import type { WorkspaceData } from '@aasis21/weft-shared';
+import type { DemoSessionChannel } from './demoSimulator';
 
 const files: Record<string, { format: 'source' | 'markdown' | 'html'; text: string }> = {
   'README.md': { format: 'markdown', text: '# Demo workspace\n\nOpen the [report](reports/summary.html) or inspect [source](src/app.ts#L2).\n\nThese files are simulated; no laptop files are read.' },
@@ -9,7 +10,7 @@ const files: Record<string, { format: 'source' | 'markdown' | 'html'; text: stri
   'C:/Users/demo/reports/outside.md': { format: 'markdown', text: '# Outside workspace\n\nThis simulated file was written by the same session outside its project folder.' },
 };
 const patch = 'diff --git a/src/app.ts b/src/app.ts\n--- a/src/app.ts\n+++ b/src/app.ts\n@@ -1,2 +1,2 @@\n export const title = "Weft preview";\n-export const version = 1;\n+export const version = 2;\n';
-export function attachDemoWorkspace(channel: SecureChannel): () => void {
+export function attachDemoWorkspace(channel: DemoSessionChannel): () => void {
   const previews = new Map<string, { text: string; revision: string }>();
   return channel.onEvent('control', (message) => {
     if (message.eventSubtype !== 'workspace_request' || !validWorkspaceRequest(message.msg)) return;

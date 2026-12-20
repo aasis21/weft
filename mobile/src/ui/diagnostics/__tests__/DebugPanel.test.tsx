@@ -97,7 +97,7 @@ describe('DebugPanel', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('shows a Dev detail tab with session identity + channel history when detail is provided (#154)', async () => {
+  it('shows a Dev detail tab with session identity when detail is provided', async () => {
     const user = userEvent.setup();
     render(
       <DebugPanel
@@ -107,10 +107,6 @@ describe('DebugPanel', () => {
         detail={{
           sessionId: 'sess-123',
           channelId: 'chan-current',
-          channelHistory: [
-            { channelId: 'chan-old-1', startedAt: 1 },
-            { channelId: 'chan-old-2', startedAt: 2 },
-          ],
           senderId: 'phone-abc',
           addedAt: 1_700_000_000_000,
           lastHeartbeat: 1_700_000_100_000,
@@ -125,11 +121,10 @@ describe('DebugPanel', () => {
     await user.click(screen.getByRole('tab', { name: 'Dev detail' }));
     expect(screen.getByText('sess-123')).toBeInTheDocument();
     expect(screen.getByText('chan-current')).toBeInTheDocument();
-    expect(screen.getByText('chan-old-1, chan-old-2')).toBeInTheDocument();
     expect(screen.getByText('phone-abc')).toBeInTheDocument();
   });
 
-  it('renders the #163 lifecycle summary with state, pin marker, and countdowns', () => {
+  it('renders the lifecycle summary with state and pin marker', () => {
     // fireEvent (not userEvent) so the tab switch stays synchronous under fake timers — userEvent's
     // internal delays deadlock against vi.useFakeTimers and time the test out.
     vi.useFakeTimers();
@@ -142,6 +137,7 @@ describe('DebugPanel', () => {
           title="t"
           onClose={vi.fn()}
           detail={{
+            sessionId: 'sess-1',
             channelId: 'chan-1',
             senderId: 'phone-abc',
             addedAt: now - 60_000,
@@ -156,9 +152,6 @@ describe('DebugPanel', () => {
       const lifecycle = screen.getByText('Lifecycle').nextElementSibling;
       expect(lifecycle?.textContent).toContain('Active');
       expect(lifecycle?.textContent).toContain('📌 Pinned');
-      expect(lifecycle?.textContent).toContain('never auto-deletes');
-      // Archive clock: 2h window minus the 1m elapsed ⇒ "1h 59m".
-      expect(lifecycle?.textContent).toContain('archives in 1h 59m');
     } finally {
       vi.useRealTimers();
     }

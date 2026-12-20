@@ -8,8 +8,10 @@ import { applyEnvelope, appendUser, makeUserItem, markHistoryLoading } from '../
 const at = <T extends EnvelopeBase>(msg: T, ts: number): T => B.stamp(msg, { ts });
 
 function makeSession(id = 'id-1', meta: Partial<SessionMeta> = {}): Session {
-  return emptySession(id, {
-    channelId: 'ch-1',
+  return emptySession({
+    key: id,
+    deviceChannelId: 'laptop',
+    sessionId: id,
     title: 'Session ch-1',
     cwd: null,
     kind: 'live',

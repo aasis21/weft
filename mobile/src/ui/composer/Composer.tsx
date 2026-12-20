@@ -55,7 +55,6 @@ export interface ComposerVox {
 interface ComposerProps {
   sessionId: string;
   disabled: boolean;
-  disabledReason?: 'ended' | 'offline';
   busy: boolean;
   mode: SessionMode;
   /** Current model and effort, and the models the laptop session can switch to. */
@@ -304,7 +303,6 @@ function effortOptions(model: ModelStateMsg | undefined): PhoneCommandOption[] {
 export function Composer({
   sessionId,
   disabled,
-  disabledReason,
   busy,
   mode,
   model,
@@ -355,10 +353,7 @@ export function Composer({
   const speechCommittedRef = useRef('');
   const sessionIdRef = useRef(sessionId);
   const attachmentGenerationRef = useRef(0);
-  const disabledPlaceholder =
-    disabledReason === 'offline'
-      ? 'Reconnecting… — hold on'
-      : 'Session ended — re-pair to continue.';
+  const disabledPlaceholder = 'Session closed on the laptop — Resume to continue.';
   const suppressSendUntilRef = useRef(0);
   const speech = useSpeechInput();
   const [attachments, setAttachments] = useState<PromptAttachment[]>([]);

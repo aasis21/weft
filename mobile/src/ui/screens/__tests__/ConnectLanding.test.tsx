@@ -225,19 +225,13 @@ describe('ConnectScreen', () => {
 
     expect(screen.getByRole('heading', { name: 'Your Copilot session, off the desk.' })).toBeInTheDocument();
     const ways = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
-    expect(ways).toEqual(['Weft Station', 'Just this chat']);
+    expect(ways).toEqual(['Weft Station']);
     expect(screen.getByRole('button', { name: 'Scan laptop QR' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Got it' }));
     expect(onIntroDone).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('heading', { name: 'Connect to your laptop' })).toBeInTheDocument();
     expect(screen.getByText('Need a pairing code?')).toBeInTheDocument();
-  });
-
-  it('leads with /weft when opened from a live chat', () => {
-    render(<ConnectScreen hasSessions fromChat showIntro error={null} onError={vi.fn()} onPair={vi.fn()} />);
-    const ways = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent);
-    expect(ways).toEqual(['Just this chat', 'Weft Station']);
   });
 
   it('copies the setup link when the share sheet is unavailable', async () => {

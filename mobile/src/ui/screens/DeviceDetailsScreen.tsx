@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { WeftMenuTile } from '@/ui/brand/WeftMark';
 import type { JSX, TouchEvent as ReactTouchEvent } from 'react';
 import type { SessionView } from '@/session/view';
-import type { ListenerDeviceState } from '@/session/model';
+import type { DeviceState } from '@/session/model';
 import { deviceLabel, deviceStatus, formatLastSeen } from '@/ui/screens/deviceDisplay';
 import {
   BackGlyph,
@@ -33,13 +33,13 @@ import { AlertsOptIn } from '@/ui/pairing/AlertsOptIn';
 import { DeviceClipboardSheet, DeviceKeepAwakeSheet, keepAwakeRemaining } from './DeviceUtilitySheets';
 
 interface DeviceDetailsScreenProps {
-  device: ListenerDeviceState;
+  device: DeviceState;
   activeId: string | null;
   /** Every session in the app; filtered here to the ones this device spawned. */
   sessions: SessionView[];
   /** Every registered listener device, so the sidebar's "Devices" group stays visible here too. */
-  devices: ListenerDeviceState[];
-  onRefreshProjects(channelId: string): void;
+  devices: DeviceState[];
+  onReconnect(channelId: string): void;
   onStartMonitoring(channelId: string): void;
   onStopMonitoring(channelId: string): void;
   onOpenDeviceClipboard(channelId: string): void;
@@ -56,7 +56,6 @@ interface DeviceDetailsScreenProps {
   onStartOnDevice(channelId: string): void;
   onOpenTerminal?(channelId: string): void;
   onOpenDeviceDetails?(channelId: string): void;
-  onJoinOffer(deviceChannelId: string, offerChannelId: string): void;
   onOpenSession(channelId: string): void;
   onSelectSession(channelId: string): void;
   onAddSession(): void;
@@ -68,12 +67,9 @@ interface DeviceDetailsScreenProps {
 }
 
 /**
- * Device details (#device-events): the full record for ONE registered listener — its live status,
- * its stable identifiers (deviceId survives `weft start` restarts; channelId is the current
- * pairing channel, freshly minted every run), a "Sessions from this device" list (every session
- * ever spawned here via "Start session", matched by the listener's stable deviceId), and the raw
- * DEVICE-channel event log (project list / spawn / forget — reuses the same DebugPanel component
- * the per-session debug view uses). Reached from a device row on DevicesScreen.
+ * Device details: the full record for ONE paired laptop — its live status, allowed folders, the
+ * sessions this phone knows on it, device utilities, and the raw Station-channel event log (reuses
+ * the same DebugPanel the per-session debug view uses). Reached from a device row on DevicesScreen.
  *
  * Navigation: the header keeps the same leading hamburger as every other screen so the top row
  * lines up pixel-for-pixel with the chat view; "back to the device list" is a separate breadcrumb
@@ -150,7 +146,7 @@ export function DeviceDetailsScreen({
   activeId,
   sessions,
   devices,
-  onRefreshProjects,
+  onReconnect,
   onStartMonitoring,
   onStopMonitoring,
   onOpenDeviceClipboard,
@@ -166,7 +162,6 @@ export function DeviceDetailsScreen({
   onStartOnDevice,
   onOpenTerminal,
   onOpenDeviceDetails,
-  onJoinOffer,
   onOpenSession,
   onSelectSession,
   onAddSession,
@@ -183,7 +178,7 @@ export function DeviceDetailsScreen({
   const [utility, setUtility] = useState<{ kind: 'clipboard' | 'keep-awake'; channelId: string } | null>(null);
   useLeftEdgeSwipe(!drawerOpen && !settingsOpen && utility === null, () => setDrawerOpen(true));
   const scrollRef = useRef<HTMLDivElement>(null);
-  const pull = usePullToRefresh(scrollRef, () => onRefreshProjects(device.channelId), device.connected);
+  const pull = usePullToRefresh(scrollRef, () => onReconnect(device.channelId), device.connected);
   // Forget is destructive and irreversible from here, so the menu item flips into a confirm state
   // in place rather than firing on first tap.
   const [confirmForget, setConfirmForget] = useState(false);
@@ -201,9 +196,8 @@ export function DeviceDetailsScreen({
   const now = useNowTick(5_000);
   const status = deviceStatus(device);
   const lastSeen = formatLastSeen(device.lastSeenAt, now);
-  const deviceKey = device.deviceId ?? device.channelId;
   const spawnedSessions = sessions
-    .filter((s) => (s.meta.spawnedFromDeviceId ?? '') === deviceKey)
+    .filter((s) => s.meta.deviceChannelId === device.channelId)
     .sort((a, b) => (b.lastEventAt ?? b.meta.addedAt) - (a.lastEventAt ?? a.meta.addedAt));
   const rows = spawnedSessions.map((session) => ({
     session,
@@ -212,10 +206,6 @@ export function DeviceDetailsScreen({
   const activeRows = rows.filter((r) => r.derived.active);
   const inactiveRows = rows.filter((r) => !r.derived.active);
   const shownActiveRows = allActiveOpen ? activeRows : activeRows.slice(0, 3);
-  // Sessions this laptop opened `/weft` in and is offering for one-tap adoption. Hide any whose
-  // channel we already track (already joined) so a lingering offer can't show a duplicate row.
-  const tracked = new Set(sessions.map((s) => s.meta.channelId));
-  const offers = (device.offers ?? []).filter((o) => o && o.channelId && !tracked.has(o.channelId));
   const online = device.connected;
   const terminalSupported = device.capabilities?.includes(DEVICE_CAPABILITY.TERMINAL_V1) ?? false;
   const monitoringSupported = device.capabilities?.includes(DEVICE_CAPABILITY.MONITOR_V1) ?? false;
@@ -237,7 +227,8 @@ export function DeviceDetailsScreen({
   );
   const visibleApps = snapshot?.apps ?? [];
   const shownApps = allAppsOpen ? visibleApps : visibleApps.slice(0, 3);
-  const shownProjects = allProjectsOpen ? device.projects : device.projects.slice(0, 3);
+  const folders = device.folders ?? [];
+  const shownProjects = allProjectsOpen ? folders : folders.slice(0, 3);
   const appsUnavailable = snapshot?.issues.some((issue) => issue.component === 'apps') ?? false;
   const hasPartialSystemIssues =
     health?.issues.some((issue) => issue.component !== 'apps') ?? false;
@@ -279,7 +270,7 @@ export function DeviceDetailsScreen({
 
   useEffect(() => {
     setAllProjectsOpen(false);
-  }, [deviceKey]);
+  }, [device.channelId]);
 
   useEffect(() => {
     setUtility(null);
@@ -360,7 +351,7 @@ export function DeviceDetailsScreen({
   };
 
   const renderSessionRow = ({ session, derived }: (typeof rows)[number]): JSX.Element => {
-    const id = session.meta.channelId;
+    const id = session.meta.key;
     const folder = folderName(session.meta.cwd);
     const age = formatLastSeen(session.lastEventAt ?? session.meta.addedAt, now);
     const swiped = swipedId === id;
@@ -485,11 +476,11 @@ export function DeviceDetailsScreen({
                   className="device-menu-item"
                   onClick={() => {
                     closeMenu(false);
-                    onRefreshProjects(device.channelId);
+                    onReconnect(device.channelId);
                   }}
                 >
                   <span className="device-action-icon" aria-hidden="true"><RefreshGlyph /></span>
-                  Refresh projects
+                  Reconnect
                 </button>
                 {!device.isDefault ? (
                   <button
@@ -695,7 +686,7 @@ export function DeviceDetailsScreen({
           <p className="device-offline-note">
             <span className="device-action-icon" aria-hidden="true"><WarningGlyph /></span>
             <span>
-              Offline — run <code>weft start</code> on this laptop to start or resume sessions.
+              Offline — Weft reconnects by itself once this laptop is awake and online.
             </span>
           </p>
         ) : null}
@@ -739,63 +730,29 @@ export function DeviceDetailsScreen({
           </section>
         ) : null}
 
-        {offers.length > 0 ? (
-          <section className="session-join-fallback device-offers device-panel">
-            <div className="device-section-head">
-              <h3 className="device-section-label">
-                Offered sessions
-                <span className="sr-only">, {offers.length}</span>
-              </h3>
-              <span className="device-section-count" aria-hidden="true">{offers.length}</span>
-            </div>
-            <p className="device-card-sub">
-              Sessions this laptop opened with <code>/weft</code> — tap to join, no QR needed.
-            </p>
-            <ul className="device-sessions-list">
-              {offers.map((offer) => (
-                <li key={offer.channelId} className="device-session-row">
-                  <button
-                    type="button"
-                    className="device-session-open"
-                    onClick={() => onJoinOffer(device.channelId, offer.channelId)}
-                  >
-                    <span className="status-dot listening" aria-hidden="true" />
-                    <span className="device-session-text">
-                      <span className="device-card-name">{offer.name || offer.cwd || 'Copilot session'}</span>
-                      {offer.cwd && offer.name ? (
-                        <span className="device-session-meta">{offer.cwd}</span>
-                      ) : null}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : null}
-
         <section className="session-join-fallback device-workspaces device-panel">
           <div className="device-section-head">
             <h3 className="device-section-label">
               Copilot workspaces
-              {!device.projectsLoading && device.projects.length > 0 ? (
+              {folders.length > 0 ? (
                 <span className="sr-only">
-                  , {device.projects.length} {device.projects.length === 1 ? 'folder' : 'folders'}
+                  , {folders.length} {folders.length === 1 ? 'folder' : 'folders'}
                 </span>
               ) : null}
             </h3>
-            {!device.projectsLoading && device.projects.length > 0 ? (
+            {folders.length > 0 ? (
               <span className="device-section-count" aria-hidden="true">
-                {device.projects.length} {device.projects.length === 1 ? 'folder' : 'folders'}
+                {folders.length} {folders.length === 1 ? 'folder' : 'folders'}
               </span>
             ) : null}
           </div>
-          {device.projectsLoading ? (
-            <p className="device-card-sub">{online ? 'Refreshing workspaces…' : 'Loading workspaces…'}</p>
-          ) : device.projects.length > 0 ? (
+          {device.folders === null ? (
+            <p className="device-card-sub">{online || device.connecting ? 'Loading folders…' : 'Folders appear when this laptop is online.'}</p>
+          ) : folders.length > 0 ? (
             <>
               <ul className="device-workspace-list">
                 {shownProjects.map((project) => (
-                  <li key={project.path ?? project.name} className="device-workspace-row">
+                  <li key={project.path} className="device-workspace-row">
                     <span className="device-workspace-icon" aria-hidden="true"><FolderGlyph /></span>
                     <span className="device-workspace-copy">
                       <span className="device-workspace-name">
@@ -809,7 +766,7 @@ export function DeviceDetailsScreen({
                   </li>
                 ))}
               </ul>
-              {device.projects.length > 3 ? (
+              {folders.length > 3 ? (
                 <button
                   type="button"
                   className="device-workspaces-toggle"
@@ -817,7 +774,7 @@ export function DeviceDetailsScreen({
                   onClick={() => setAllProjectsOpen((open) => !open)}
                 >
                   <ChevronGlyph />
-                  {allProjectsOpen ? 'Show fewer workspaces' : `Show all ${device.projects.length} workspaces`}
+                  {allProjectsOpen ? 'Show fewer workspaces' : `Show all ${folders.length} workspaces`}
                 </button>
               ) : null}
             </>
@@ -825,8 +782,8 @@ export function DeviceDetailsScreen({
             <div className="device-workspaces-empty">
               <span className="device-workspace-icon" aria-hidden="true"><FolderGlyph /></span>
               <span>
-                <strong>No Copilot workspaces configured</strong>
-                <small>Add one on the laptop with <code>weft add-project</code>.</small>
+                <strong>No allowed folders yet</strong>
+                <small>Add one in Weft's Control Center on the laptop.</small>
               </span>
             </div>
           )}
@@ -885,14 +842,12 @@ export function DeviceDetailsScreen({
           title={deviceLabel(device)}
           identifiers={{
             rows: [
-              { label: 'Device ID', value: device.deviceId ?? '—' },
-              { label: 'Latest channel ID', value: device.channelId },
+              { label: 'Channel ID', value: device.channelId },
               { label: 'Transport', value: transportIdentity(device.transport).label },
             ],
             note:
-              'Device ID is stable across weft start restarts; the channel ID is a fresh pairing ' +
-              'channel minted every run, for forward secrecy. Transport is the relay this device ' +
-              'pairs over — it matches the Transport line on weft start.',
+              'The channel ID identifies this laptop’s Weft Station pairing. Transport is the relay ' +
+              'the phone reaches it over.',
           }}
           onClose={() => setLogOpen(false)}
         />

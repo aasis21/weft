@@ -1,25 +1,30 @@
 import { describe, expect, it } from 'vitest';
+import { stationSnapshot } from '@aasis21/weft-shared';
 import * as B from '@/test/helpers/builders';
-import { emptySession, type Session, type SessionMeta } from '../model';
+import { emptySession, type DeviceState, type Session, type SessionMeta } from '../model';
 import sessionsReducer, {
   approvalDismissed,
-  coldSet,
-  deviceReconciled,
+  archivedSet,
+  deviceClipboardOpened,
+  deviceConnectionSet,
+  deviceSnapshotApplied,
   devicesHydrated,
+  endedSet,
   envelopeReceived,
   readySet,
   sessionActivated,
   sessionAdded,
-  sessionReconciled,
+  sessionSummaryApplied,
   statusSet,
   titleSet,
 } from '../sessionsSlice';
-import { routeEnvelope } from '../routeEnvelope';
 import { selectManagerSnapshot } from '../selectors';
 
 function makeSession(id: string, meta: Partial<SessionMeta> = {}): Session {
-  return emptySession(id, {
-    channelId: `ch-${id}`,
+  return emptySession({
+    key: `laptop:${id}`,
+    deviceChannelId: 'laptop',
+    sessionId: id,
     title: `Session ${id}`,
     cwd: null,
     kind: 'live',
@@ -28,258 +33,126 @@ function makeSession(id: string, meta: Partial<SessionMeta> = {}): Session {
   });
 }
 
+function makeDevice(overrides: Partial<DeviceState> = {}): DeviceState {
+  return {
+    channelId: 'laptop',
+    pub: 'pub',
+    transport: { kind: 'local' },
+    publicKeyB64: 'phone-pub',
+    privateKeyJwk: { kty: 'EC' },
+    savedAt: 1,
+    folders: null,
+    connected: true,
+    connecting: false,
+    events: [],
+    ...overrides,
+  };
+}
+
 describe('sessionsSlice', () => {
-  it('keeps a newer in-memory health cache when device reconciliation finishes late', () => {
-    const system = {
-      cpuPercent: 20,
-      memoryUsedBytes: 4,
-      memoryTotalBytes: 8,
-      uptimeSeconds: 60,
-      diskUsedBytes: 5,
-      diskTotalBytes: 10,
-      batteryPercent: null,
-      batteryCharging: null,
-    };
-    let state = sessionsReducer(undefined, devicesHydrated([{
-      channelId: 'listener-1',
-      pub: 'pub',
-      transport: { kind: 'local' },
-      publicKeyB64: 'phone-pub',
-      privateKeyJwk: { kty: 'EC' },
-      savedAt: 1,
-      projects: [],
-      projectsLoading: false,
-      connected: true,
-      events: [],
-      cachedHealth: { capturedAt: 2_000, effectiveIntervalMs: 10_000, system, issues: [] },
-    }]));
-
-    state = sessionsReducer(state, deviceReconciled({
-      channelId: 'listener-1',
-      removedChannelIds: [],
-      merged: {
-        deviceId: 'stable-1',
-        cachedHealth: { capturedAt: 1_000, effectiveIntervalMs: 10_000, system, issues: [] },
-      },
-    }));
-
-    expect(state.devices[0]!.deviceId).toBe('stable-1');
-    expect(state.devices[0]!.cachedHealth?.capturedAt).toBe(2_000);
-  });
-
   it('dismisses approval requests through the slice API', () => {
     let state = sessionsReducer(undefined, sessionAdded(makeSession('s1')));
     const req = B.stamp(B.approvalRequest('a1', 'shell', { cmd: 'pwd' }, [{ id: 'allow', label: 'Allow' }]), { ts: 10 });
 
-    state = sessionsReducer(state, envelopeReceived({ id: 's1', envelope: req }));
-    expect(state.entities.s1?.requests.approvals).toEqual([req.msg]);
+    state = sessionsReducer(state, envelopeReceived({ id: 'laptop:s1', envelope: req }));
+    expect(state.entities['laptop:s1']?.requests.approvals).toEqual([req.msg]);
 
-    state = sessionsReducer(state, approvalDismissed({ id: 's1', requestId: 'a1' }));
-    expect(state.entities.s1?.requests.approvals).toEqual([]);
+    state = sessionsReducer(state, approvalDismissed({ id: 'laptop:s1', requestId: 'a1' }));
+    expect(state.entities['laptop:s1']?.requests.approvals).toEqual([]);
   });
 
-  it('merges two cards that report the same durable sessionId', () => {
-    const oldSession = makeSession('old', {
-      channelId: 'old-channel',
-      sessionId: 'sess-shared',
-      title: 'Old title',
-      addedAt: 10,
-      scannedAt: 10,
-    });
-    oldSession.transcript.items.push({ kind: 'assistant', id: 'a1', text: 'kept transcript', ts: 11 });
-    oldSession.unread = true;
-
-    const newSession = makeSession('new', {
-      channelId: 'new-channel',
-      title: 'New title',
-      addedAt: 20,
-      scannedAt: 20,
-    });
-
-    let state = sessionsReducer(undefined, sessionAdded(oldSession));
-    state = sessionsReducer(state, sessionAdded(newSession));
-    state = sessionsReducer(state, sessionActivated('new'));
-    state = sessionsReducer(state, sessionReconciled({ id: 'new', sessionId: 'sess-shared' }));
-
-    expect(state.ids).toEqual(['new']);
-    expect(state.activeId).toBe('new');
-    expect(state.entities.new?.meta).toMatchObject({ channelId: 'new-channel', sessionId: 'sess-shared', addedAt: 10, scannedAt: 20 });
-    expect(state.entities.new?.unread).toBe(true);
-    expect(state.entities.new?.transcript.items).toMatchObject([{ id: 'a1', text: 'kept transcript' }]);
-  });
-
-  it('does not inherit a stale error onto a live keeper when merging same-sessionId cards (#185)', () => {
-    const oldSession = makeSession('old', { channelId: 'old-channel', sessionId: 'sess-shared', addedAt: 10, scannedAt: 10 });
-    oldSession.connection.status = 'error';
-    oldSession.connection.error = 'Couldn’t reach your session — the terminal may be closed. Reconnect to try again.';
-
-    const newSession = makeSession('new', { channelId: 'new-channel', addedAt: 20, scannedAt: 20 });
-    newSession.connection.status = 'live';
-
-    let state = sessionsReducer(undefined, sessionAdded(oldSession));
-    state = sessionsReducer(state, sessionAdded(newSession));
-    state = sessionsReducer(state, sessionActivated('new'));
-    state = sessionsReducer(state, sessionReconciled({ id: 'new', sessionId: 'sess-shared' }));
-
-    expect(state.ids).toEqual(['new']);
-    expect(state.entities.new?.connection.status).toBe('live');
-    expect(state.entities.new?.connection.error).toBeUndefined();
-  });
-
-  it('marks a session renamed via titleSet and preserves the user name across a same-sessionId merge (#37)', () => {
-    // Rename the OLD card, then reconcile a freshly-scanned channel onto it: the user's chosen name
-    // must survive the merge instead of reverting to the CLI title.
-    const oldSession = makeSession('old', {
-      channelId: 'old-channel',
-      sessionId: 'sess-shared',
-      title: 'Old title',
-      addedAt: 10,
-      scannedAt: 10,
-    });
-    const newSession = makeSession('new', {
-      channelId: 'new-channel',
-      title: 'New title',
-      addedAt: 20,
-      scannedAt: 20,
-    });
-
-    let state = sessionsReducer(undefined, sessionAdded(oldSession));
-    state = sessionsReducer(state, titleSet({ id: 'old', title: 'My Deploy Box', renamed: true }));
-    expect(state.entities.old?.meta.title).toBe('My Deploy Box');
-    expect(state.entities.old?.meta.renamed).toBe(true);
-
-    state = sessionsReducer(state, sessionAdded(newSession));
-    state = sessionsReducer(state, sessionActivated('new'));
-    state = sessionsReducer(state, sessionReconciled({ id: 'new', sessionId: 'sess-shared' }));
-
-    expect(state.ids).toEqual(['new']);
-    expect(state.entities.new?.meta.title).toBe('My Deploy Box');
-    expect(state.entities.new?.meta.renamed).toBe(true);
-  });
-
-  it('clears the renamed flag when titleSet passes renamed:false', () => {
+  it('marks and clears a phone-local rename', () => {
     let state = sessionsReducer(undefined, sessionAdded(makeSession('s1')));
-    state = sessionsReducer(state, titleSet({ id: 's1', title: 'Custom', renamed: true }));
-    expect(state.entities.s1?.meta.renamed).toBe(true);
-    state = sessionsReducer(state, titleSet({ id: 's1', title: 'Session s1', renamed: false }));
-    expect(state.entities.s1?.meta.renamed).toBe(false);
+    state = sessionsReducer(state, titleSet({ id: 'laptop:s1', title: 'Custom', renamed: true }));
+    expect(state.entities['laptop:s1']?.meta).toMatchObject({ title: 'Custom', renamed: true });
+    state = sessionsReducer(state, titleSet({ id: 'laptop:s1', title: 'Session s1', renamed: false }));
+    expect(state.entities['laptop:s1']?.meta.renamed).toBe(false);
   });
 
-  it('archives the superseded channelId into channelHistory instead of discarding it (#154)', () => {
-    const oldSession = makeSession('old', {
-      channelId: 'old-channel',
-      sessionId: 'sess-shared',
-      title: 'Old title',
-      addedAt: 10,
-      scannedAt: 10,
-    });
-    const newSession = makeSession('new', {
-      channelId: 'new-channel',
-      title: 'New title',
-      addedAt: 20,
-      scannedAt: 20,
-    });
-
-    let state = sessionsReducer(undefined, sessionAdded(oldSession));
-    state = sessionsReducer(state, sessionAdded(newSession));
-    state = sessionsReducer(state, sessionActivated('new'));
-    state = sessionsReducer(state, sessionReconciled({ id: 'new', sessionId: 'sess-shared' }));
-
-    const meta = state.entities.new?.meta;
-    expect(meta?.channelId).toBe('new-channel');
-    expect(meta?.channelHistory?.map((c) => c.channelId)).toContain('old-channel');
-    // The current channel must never appear in its own history.
-    expect(meta?.channelHistory?.map((c) => c.channelId)).not.toContain('new-channel');
-  });
-
-  it('projects the current ManagerSnapshot shape using channel ids at the facade boundary', () => {
+  it('projects sessions keyed by laptop and session id', () => {
     let state = sessionsReducer(undefined, readySet(true));
-    state = sessionsReducer(state, sessionAdded(makeSession('one', { channelId: 'ch-one', title: 'One', cwd: 'C:\\one', addedAt: 1, scannedAt: 1 })));
-    state = sessionsReducer(state, sessionAdded(makeSession('two', { channelId: 'ch-two', title: 'Two', cwd: 'C:\\two', addedAt: 2, scannedAt: 3 })));
-    state = sessionsReducer(state, sessionActivated('one'));
-    state = sessionsReducer(state, routeEnvelope('one', B.stamp(B.assistantDelta('hi', 'm1'), { ts: 50 })));
+    state = sessionsReducer(state, sessionAdded(makeSession('one', { title: 'One', cwd: 'C:\\one' })));
+    state = sessionsReducer(state, sessionAdded(makeSession('two', { title: 'Two' })));
+    state = sessionsReducer(state, sessionActivated('laptop:one'));
+    state = sessionsReducer(state, envelopeReceived({ id: 'laptop:one', envelope: B.stamp(B.assistantDelta('hi', 'm1'), { ts: 50 }) }));
 
     const snap = selectManagerSnapshot(state);
-
-    expect(snap.ready).toBe(true);
-    expect(snap.activeId).toBe('ch-one');
-    expect(snap.sessions.map((s) => s.meta.channelId)).toEqual(['ch-one', 'ch-two']);
-    const active = snap.sessions.find((s) => s.meta.channelId === snap.activeId);
-    expect(active).toMatchObject({
-      meta: { channelId: 'ch-one', title: 'One', cwd: 'C:\\one', kind: 'live' },
+    expect(snap).toMatchObject({ ready: true, activeId: 'laptop:one' });
+    expect(snap.sessions.map((s) => s.meta.key)).toEqual(['laptop:one', 'laptop:two']);
+    expect(snap.sessions[0]).toMatchObject({
+      meta: { deviceChannelId: 'laptop', sessionId: 'one', title: 'One', cwd: 'C:\\one', kind: 'live' },
       status: 'live',
-      timeline: { busy: false, items: [{ kind: 'assistant', id: 'm1', text: 'hi', ts: 50 }], approvals: [], history: [] },
-      events: [],
+      timeline: { busy: false, items: [{ kind: 'assistant', id: 'm1', text: 'hi', ts: 50 }] },
     });
   });
 
-  it('tracks an unread count that increments off-active, resets on select, and sums on merge', () => {
-    let state = sessionsReducer(undefined, sessionAdded(makeSession('one', { channelId: 'ch-one' })));
-    state = sessionsReducer(state, sessionAdded(makeSession('two', { channelId: 'ch-two', sessionId: 'sess-x' })));
-    state = sessionsReducer(state, sessionActivated('one'));
+  it('counts unread activity off the active session and resets it on select', () => {
+    let state = sessionsReducer(undefined, sessionAdded(makeSession('one')));
+    state = sessionsReducer(state, sessionAdded(makeSession('two')));
+    state = sessionsReducer(state, sessionActivated('laptop:one'));
 
-    // Activity on the non-active session bumps its unread count; the active one stays at 0.
-    state = sessionsReducer(state, envelopeReceived({ id: 'two', envelope: B.stamp(B.assistantDelta('a', 'm1'), { ts: 10 }) }));
-    state = sessionsReducer(state, envelopeReceived({ id: 'two', envelope: B.stamp(B.assistantDelta('b', 'm2'), { ts: 11 }) }));
-    expect(state.entities.two?.unreadCount).toBe(2);
-    expect(state.entities.two?.unread).toBe(true);
+    state = sessionsReducer(state, envelopeReceived({ id: 'laptop:two', envelope: B.stamp(B.assistantDelta('a', 'm1'), { ts: 10 }) }));
+    state = sessionsReducer(state, envelopeReceived({ id: 'laptop:two', envelope: B.stamp(B.assistantDelta('b', 'm2'), { ts: 11 }) }));
+    state = sessionsReducer(state, envelopeReceived({ id: 'laptop:one', envelope: B.stamp(B.assistantDelta('c', 'm3'), { ts: 12 }) }));
+    expect(state.entities['laptop:two']).toMatchObject({ unread: true, unreadCount: 2 });
+    expect(state.entities['laptop:one']).toMatchObject({ unread: false, unreadCount: 0 });
 
-    // Activity on the active session never accrues unread.
-    state = sessionsReducer(state, envelopeReceived({ id: 'one', envelope: B.stamp(B.assistantDelta('c', 'm3'), { ts: 12 }) }));
-    expect(state.entities.one?.unreadCount).toBe(0);
-    expect(state.entities.one?.unread).toBe(false);
-
-    // Selecting a session clears its unread count.
-    state = sessionsReducer(state, sessionActivated('two'));
-    expect(state.entities.two?.unreadCount).toBe(0);
-    expect(state.entities.two?.unread).toBe(false);
-
-    // A merge sums the two counts rather than OR-ing booleans.
-    state = sessionsReducer(state, sessionActivated('one'));
-    state = sessionsReducer(state, envelopeReceived({ id: 'two', envelope: B.stamp(B.assistantDelta('d', 'm4'), { ts: 13 }) }));
-    const dup = makeSession('dup', { channelId: 'ch-dup', sessionId: 'sess-x' });
-    dup.unread = true;
-    dup.unreadCount = 3;
-    state = sessionsReducer(state, sessionAdded(dup));
-    state = sessionsReducer(state, sessionReconciled({ id: 'dup', sessionId: 'sess-x' }));
-    expect(state.entities.dup?.unreadCount).toBe(4);
+    state = sessionsReducer(state, sessionActivated('laptop:two'));
+    expect(state.entities['laptop:two']).toMatchObject({ unread: false, unreadCount: 0 });
   });
 
-  it('clears the cold flag when a session goes connecting/live and sets it via coldSet', () => {
+  it('applies a Station session summary without overriding a phone-local rename', () => {
+    let state = sessionsReducer(undefined, sessionAdded(makeSession('s1', { title: 'My label', renamed: true, reportedTitle: 'Old' })));
+    state = sessionsReducer(state, endedSet({ id: 'laptop:s1' }));
+    state = sessionsReducer(state, sessionSummaryApplied({
+      id: 'laptop:s1',
+      summary: {
+        sessionId: 's1', title: 'Old', cwd: 'C:\\repo', host: 'app', connectedAt: 1, lastActivityAt: 2,
+        busy: true, pendingApprovals: 1, pendingForms: 2,
+      },
+    }));
+
+    const session = state.entities['laptop:s1']!;
+    expect(session.meta).toMatchObject({ title: 'My label', renamed: true, cwd: 'C:\\repo', host: 'app' });
+    expect(session.connection).toMatchObject({ busy: true, pendingApprovals: 1, pendingForms: 2, ended: false });
+  });
+
+  it('ends a session, and an offline status stops the working indicator', () => {
     let state = sessionsReducer(undefined, sessionAdded(makeSession('s1')));
-    state = sessionsReducer(state, coldSet({ id: 's1', on: true }));
-    expect(state.entities.s1?.connection.cold).toBe(true);
+    state = sessionsReducer(state, envelopeReceived({ id: 'laptop:s1', envelope: B.activity(true) }));
+    state = sessionsReducer(state, statusSet({ id: 'laptop:s1', status: 'offline', error: 'Laptop offline' }));
+    expect(state.entities['laptop:s1']?.connection).toMatchObject({ status: 'offline', error: 'Laptop offline', busy: false });
 
-    // Reconnecting a cold session clears the cold flag.
-    state = sessionsReducer(state, statusSet({ id: 's1', status: 'connecting' }));
-    expect(state.entities.s1?.connection.cold).toBe(false);
+    state = sessionsReducer(state, endedSet({ id: 'laptop:s1', reason: 'Session closed on laptop' }));
+    expect(state.entities['laptop:s1']?.connection).toMatchObject({ status: 'ended', ended: true, error: undefined });
 
-    // Going cold again, then live, also clears it.
-    state = sessionsReducer(state, coldSet({ id: 's1', on: true }));
-    state = sessionsReducer(state, statusSet({ id: 's1', status: 'live' }));
-    expect(state.entities.s1?.connection.cold).toBe(false);
-
-    // But a plain idle transition leaves an existing cold flag untouched.
-    state = sessionsReducer(state, coldSet({ id: 's1', on: true }));
-    state = sessionsReducer(state, statusSet({ id: 's1', status: 'idle' }));
-    expect(state.entities.s1?.connection.cold).toBe(true);
+    state = sessionsReducer(state, archivedSet({ id: 'laptop:s1', on: true }));
+    expect(state.entities['laptop:s1']?.connection.archived).toBe(true);
   });
 
-  it('clears historyLoading when seeding a keeper timeline from a stale duplicate on merge (#132)', () => {
-    const keeper = makeSession('keeper', { channelId: 'keeper-ch', sessionId: 'sess-shared' });
-    keeper.history.loading = true; // left over from its own attach-time syncHistory
+  it('takes allowed folders and features from the snapshot and clears utilities when the laptop drops', () => {
+    let state = sessionsReducer(undefined, devicesHydrated([makeDevice()]));
+    const snapshot = stationSnapshot({
+      stationVersion: '0.3.1', deviceName: 'Desk', status: 'online',
+      folders: [{ path: 'C:\\repo', start: true }], capabilities: ['device-clipboard-v1'],
+    });
+    state = sessionsReducer(state, deviceSnapshotApplied({
+      channelId: 'laptop',
+      folders: snapshot.folders,
+      capabilities: snapshot.capabilities,
+      deviceName: snapshot.deviceName,
+      defaultPermissionMode: 'allow-all',
+      stationVersion: snapshot.stationVersion,
+      stationStatus: snapshot.status,
+      receivedAt: 5,
+    }));
+    state = sessionsReducer(state, deviceClipboardOpened('laptop'));
+    expect(state.devices[0]).toMatchObject({
+      name: 'Desk', appVersion: '0.3.1', defaultPermissionMode: 'allow-all', lastSeenAt: 5,
+      folders: [{ path: 'C:\\repo', name: 'repo', start: true, files: false }], clipboard: { pending: false },
+    });
 
-    const stale = makeSession('stale', { channelId: 'stale-ch', sessionId: 'sess-shared' });
-    stale.transcript.items.push({ kind: 'assistant', id: 'a1', text: 'seeded', ts: 5 });
-    stale.history.items.push({ role: 'assistant', text: 'seeded', ts: 5, turnIndex: 1 } as never);
-    stale.history.loading = true;
-
-    let state = sessionsReducer(undefined, sessionAdded(keeper));
-    state = sessionsReducer(state, sessionAdded(stale));
-    state = sessionsReducer(state, sessionReconciled({ id: 'keeper', sessionId: 'sess-shared' }));
-
-    expect(state.ids).toEqual(['keeper']);
-    expect(state.entities.keeper?.transcript.items).toMatchObject([{ id: 'a1', text: 'seeded' }]);
-    expect(state.entities.keeper?.history.loading).toBe(false);
+    state = sessionsReducer(state, deviceConnectionSet({ channelId: 'laptop', connected: false, connecting: false, error: 'gone' }));
+    expect(state.devices[0]).toMatchObject({ connected: false, error: 'gone', clipboard: undefined });
   });
 });

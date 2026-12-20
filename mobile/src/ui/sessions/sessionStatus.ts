@@ -17,12 +17,10 @@ export function isWorking(timeline: Pick<TimelineState, 'busy' | 'items' | 'comp
 /** The visual tone of a status pill — maps 1:1 to a `.status-line.<tone>` CSS class. */
 export type StatusTone =
   | 'live'
-  | 'idle'
   | 'busy'
   | 'listening'
   | 'speaking'
   | 'connecting'
-  | 'initializing'
   | 'archived'
   | 'error'
   | 'ended';
@@ -35,65 +33,36 @@ export type StatusTone =
 export type ComposerActivity = 'listening' | 'speaking';
 
 export interface DerivedStatus {
-  /** Human label shown in the pill (e.g. "Live", "Quiet", "Archived"). */
+  /** Human label shown in the pill (e.g. "Live", "Offline", "Archived"). */
   label: string;
   /** CSS tone/class for the pill + dot. */
   tone: StatusTone;
-  /** True when the session currently holds (or is establishing) a live subscription — i.e. it belongs
-   *  in the drawer's **Active** group. Archived / Offline / Ended sessions are `false`. */
+  /** True when the session belongs in the drawer's **Active** group. */
   active: boolean;
 }
 
 /**
- * The single source of truth for how a session's connection state is presented (#163). Both the
- * detail-header `StatusBar` and the sidebar drawer derive their pill from this, so "Live" in the
- * header can never disagree with the row in the list.
+ * The single source of truth for how a session's state is presented. The header and the drawer
+ * both derive their pill from this, so they can never disagree.
  *
- * The key distinction the design draws:
- * - **Archived** (`cold`, no socket) — calm, expected, "tap to reconnect". NOT an error.
- * - **Offline** (`error`) — something went wrong reaching the laptop, "reconnect".
+ * - **Offline** — the laptop can't be reached right now; the session comes back by itself.
+ * - **Closed** — the session ended on the laptop; Resume reopens it.
+ * - **Archived** — the user put it away; opening it brings it back.
  *
- * `busy` isn't on {@link SessionView}; the header passes it so a working turn reads "Working…".
- * `activity` is what the *composer* is doing (Vox listening / speaking aloud) and outranks `busy`,
- * because "the phone has your mic open" is the more urgent fact — and the dock itself is now silent
- * while a turn is in flight, so the pill is where that shows (#184).
+ * `activity` (Vox listening / speaking) outranks `busy`: "the phone has your mic open" is the more
+ * urgent fact (#184).
  */
 export function deriveStatus(
-  view: Pick<SessionView, 'status' | 'cold' | 'error'>,
+  view: Pick<SessionView, 'status' | 'archived'>,
   opts: { busy?: boolean; activity?: ComposerActivity } = {},
 ): DerivedStatus {
-  const { status, cold, error } = view;
-
-  if (status === 'ended') return { label: 'Ended', tone: 'ended', active: false };
-
-  // A reachability error always wins over a stale "Live"/"Quiet" (the #185 invariant): the pill must
-  // never contradict the offline banner below it.
-  if (error) return { label: 'Offline', tone: 'error', active: false };
-
-  if (status === 'live' && opts.activity === 'listening') {
-    return { label: 'Listening…', tone: 'listening', active: true };
-  }
-  if (status === 'live' && opts.activity === 'speaking') {
-    return { label: 'Speaking…', tone: 'speaking', active: true };
-  }
-
-  if (opts.busy && status === 'live') return { label: 'Working…', tone: 'busy', active: true };
-
-  // Evicted-from-warm (no live socket) but otherwise healthy → Archived, not Offline.
-  if (cold && (status === 'idle' || status === 'live')) {
-    return { label: 'Archived', tone: 'archived', active: false };
-  }
-
-  switch (status) {
-    case 'live':
-      return { label: 'Live', tone: 'live', active: true };
-    case 'idle':
-      return { label: 'Quiet', tone: 'idle', active: true };
-    case 'connecting':
-      return { label: 'Connecting…', tone: 'connecting', active: true };
-    case 'initializing':
-      return { label: 'Initializing…', tone: 'initializing', active: true };
-    default:
-      return { label: 'Initializing…', tone: 'initializing', active: false };
-  }
+  const { status, archived } = view;
+  if (status === 'ended') return { label: 'Closed', tone: 'ended', active: false };
+  if (status === 'offline') return { label: 'Offline', tone: 'error', active: false };
+  if (archived) return { label: 'Archived', tone: 'archived', active: false };
+  if (status === 'connecting') return { label: 'Connecting…', tone: 'connecting', active: true };
+  if (opts.activity === 'listening') return { label: 'Listening…', tone: 'listening', active: true };
+  if (opts.activity === 'speaking') return { label: 'Speaking…', tone: 'speaking', active: true };
+  if (opts.busy) return { label: 'Working…', tone: 'busy', active: true };
+  return { label: 'Live', tone: 'live', active: true };
 }

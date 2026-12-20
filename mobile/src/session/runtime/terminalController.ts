@@ -126,6 +126,11 @@ export class TerminalController {
     this.sequence = -1;
     this.update({ snapshot: null, output: [] });
   }
+  /** The laptop refused terminal access (Station `denied` frame): stop waiting and say why. */
+  denied(message: string): void {
+    this.clearPending();
+    this.update({ syncing: false, pendingInput: false, error: message });
+  }
   setConnected(connected: boolean): void {
     if (connected === this.view.connected) return;
     const uncertainInput = this.view.uncertainInput || this.view.pendingInput;

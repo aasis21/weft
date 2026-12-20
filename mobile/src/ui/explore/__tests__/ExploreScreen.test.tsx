@@ -272,11 +272,12 @@ describe('Live Copilot Dock', () => {
     const streaming = (busy: boolean, final: boolean, channelId = 'channel-1') => session({
       meta: {
         kind: 'live',
-        channelId,
+        key: channelId,
+        deviceChannelId: 'laptop',
+        sessionId: channelId,
         title: 'Explore session',
         cwd: 'C:\\repo',
         addedAt: 1,
-        scannedAt: 1,
       },
       timeline: {
         ...emptyTimeline(),

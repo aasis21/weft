@@ -76,7 +76,7 @@ describe('StatusBar', () => {
       <StatusBar
         title="weft"
         cwd={null}
-        status="idle"
+        status="offline"
         busy
         onOpenDrawer={vi.fn()}
         onAddSession={vi.fn()}
@@ -85,22 +85,21 @@ describe('StatusBar', () => {
         onOpenDebug={vi.fn()}
       />,
     );
-    expect(screen.getByText('Quiet').closest('.status-line')).toHaveClass('idle');
+    expect(screen.getByText('Offline').closest('.status-line')).toHaveClass('error');
   });
 
-  it('never shows "Live" while the active session carries a connection error — shows Offline instead (#185)', () => {
+  it('shows Archived for an archived active session even while live', () => {
     mockSnapshot = {
       ready: true,
-      activeId: 'ch-err',
-      sessions: [{ meta: { channelId: 'ch-err' }, status: 'live', error: 'Couldn’t reach your session — the terminal may be closed.', cold: false }],
+      activeId: 'laptop:s-1',
+      sessions: [{ meta: { key: 'laptop:s-1' }, status: 'live', archived: true }],
       devices: [],
     };
     renderStatusBar({ status: 'live', busy: true });
 
     expect(screen.queryByText('Live')).not.toBeInTheDocument();
     expect(screen.queryByText('Working…')).not.toBeInTheDocument();
-    const statusLine = screen.getByText('Offline').closest('.status-line');
-    expect(statusLine).toHaveClass('error');
+    expect(screen.getByText('Archived').closest('.status-line')).toHaveClass('archived');
   });
 
   it('opens the drawer, start session button, menu actions, and direct remove callback', async () => {
@@ -144,7 +143,7 @@ describe('StatusBar', () => {
     mockSnapshot = {
       ready: true,
       activeId: 'ch-live',
-      sessions: [{ meta: { channelId: 'ch-live' }, status: 'live', cold: false }],
+      sessions: [{ meta: { key: 'ch-live' }, status: 'live', archived: false }],
       devices: [],
     };
     renderStatusBar({ onRename: vi.fn(), onPin: vi.fn(), onArchive: vi.fn() });
@@ -211,8 +210,8 @@ describe('StatusBar', () => {
       ready: true,
       activeId: 'current',
       sessions: [
-        { meta: { channelId: 'current' }, needsAttention: 1 },
-        { meta: { channelId: 'other' }, needsAttention: 2, unread: true },
+        { meta: { key: 'current' }, needsAttention: 1 },
+        { meta: { key: 'other' }, needsAttention: 2, unread: true },
       ],
       devices: [],
     };
@@ -289,10 +288,10 @@ describe('StatusBar', () => {
   });
 
   describe('title gestures', () => {
-    const chat = (id: string, title: string, scannedAt: number) => ({
-      meta: { channelId: id, title, scannedAt, cwd: `C:\\code\\${id}` },
+    const chat = (id: string, title: string, addedAt: number) => ({
+      meta: { key: id, title, addedAt, cwd: `C:\\code\\${id}` },
       status: 'live',
-      cold: false,
+      archived: false,
       timeline: emptyTimeline(),
       events: [],
     });

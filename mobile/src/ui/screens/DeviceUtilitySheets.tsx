@@ -8,7 +8,7 @@ import {
   type DeviceUtilityCode,
   type KeepAwakeStatusMsg,
 } from '@aasis21/weft-shared';
-import type { ListenerDeviceState } from '@/session/model';
+import type { DeviceState } from '@/session/model';
 import { useNowTick } from '@/ui/hooks/useNowTick';
 import { useBackHandler } from '@/ui/gestures/backNavigation';
 
@@ -148,7 +148,7 @@ function DeviceUtilitySheet({ title, onClose, children }: {
 }
 
 export function DeviceClipboardSheet({ device, onOpen, onClear, onRead, onWrite, onClose }: {
-  device: ListenerDeviceState;
+  device: DeviceState;
   onOpen(channelId: string): void;
   onClear(channelId: string): void;
   onRead(channelId: string): void;
@@ -254,7 +254,7 @@ const KEEP_AWAKE_DURATIONS = [
 ];
 
 export function DeviceKeepAwakeSheet({ device, onRefresh, onStart, onStop, onClose }: {
-  device: ListenerDeviceState;
+  device: DeviceState;
   onRefresh(channelId: string): void;
   onStart(channelId: string, durationMs: number): void;
   onStop(channelId: string): void;

@@ -1,21 +1,20 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { SessionScreen } from '@/ui/screens/SessionScreen';
-import type { ListenerDeviceState } from '@/session/model';
-import type { LifecycleStatusMsg } from '@aasis21/weft-shared';
+import type { DeviceState } from '@/session/model';
 
-const composerProps = vi.hoisted(() => ({ latest: null as null | { disabled: boolean; disabledReason?: string } }));
+const composerProps = vi.hoisted(() => ({ latest: null as null | { disabled: boolean } }));
 const drawerProps = vi.hoisted(() => ({ latest: null as null | { onRemove: (id: string) => void } }));
 const statusProps = vi.hoisted(() => ({ latest: null as null | { onRemove: () => void } }));
 
 vi.mock('@/ui/composer/Composer', () => ({
-  Composer: (props: { disabled: boolean; disabledReason?: string }) => {
+  Composer: (props: { disabled: boolean }) => {
     composerProps.latest = props;
     return (
       <textarea
         aria-label="mock composer"
         disabled={props.disabled}
-        placeholder={props.disabledReason === 'offline' ? 'Reconnecting… — hold on' : 'Message your Copilot session…'}
+        placeholder="Message your Copilot session…"
       />
     );
   },
@@ -59,13 +58,13 @@ vi.mock('@/ui/sessions/StatusBar', () => ({
   },
 }));
 
-function makeSession(status: 'live' | 'connecting' | 'idle' | 'ended' = 'live') {
+function makeSession(status: 'live' | 'connecting' | 'offline' | 'ended' = 'live') {
   return {
     id: 'session-a',
     status,
     settling: false,
     error: null,
-    meta: { kind: 'paired', title: 'Weft', cwd: 'C:\\Users\\akash\\weft' },
+    meta: { kind: 'live', key: 'session-a', deviceChannelId: 'station-1', sessionId: 'sess-a', title: 'Weft', cwd: 'C:\\Users\\akash\\weft' },
     timeline: {
       items: [],
       history: [],
@@ -83,7 +82,7 @@ function makeSession(status: 'live' | 'connecting' | 'idle' | 'ended' = 'live') 
   };
 }
 
-function renderScreen(status: 'live' | 'connecting' | 'idle' | 'ended') {
+function renderScreen(status: 'live' | 'connecting' | 'offline' | 'ended') {
   const active = makeSession(status);
   return renderActive(active);
 }
@@ -117,7 +116,6 @@ function renderActive(active: ReturnType<typeof makeSession>, overrides: Partial
       onAddSession={vi.fn()}
       onRemoveSession={vi.fn()}
       onRenameSession={vi.fn()}
-      onReconnect={vi.fn()}
       onGoHome={vi.fn()}
       onLoadEarlier={vi.fn()}
       {...overrides}
@@ -125,106 +123,62 @@ function renderActive(active: ReturnType<typeof makeSession>, overrides: Partial
   );
 }
 
-describe('SessionScreen composer liveness', () => {
-  const device: ListenerDeviceState = {
+describe('SessionScreen station status', () => {
+  const device: DeviceState = {
     channelId: 'station-1',
-    deviceId: 'laptop-1',
     name: 'Laptop',
     pub: 'pub',
     publicKeyB64: 'phone-pub',
     privateKeyJwk: {},
     transport: { kind: 'local' },
     savedAt: 1,
-    projects: [],
-    projectsLoading: false,
+    folders: [],
     connected: true,
+    connecting: false,
     defaultPermissionMode: 'allow-all',
     events: [],
   };
-  const closedSession = (status: 'ended' | 'idle' = 'ended', extra: Record<string, unknown> = {}) => ({
-    ...makeSession(status === 'ended' ? 'ended' : 'idle'),
-    ...(status === 'idle' ? { status: 'error' } : {}),
+  const laptopSession = (status: 'live' | 'connecting' | 'offline' | 'ended', extra: Record<string, unknown> = {}) => ({
+    ...makeSession(status),
     meta: {
       ...makeSession().meta,
       kind: 'live',
-      channelId: 'session-a',
-      sessionId: 'saved-conversation',
-      spawnedFromDeviceId: 'laptop-1',
+      key: 'session-a',
+      deviceChannelId: 'station-1',
+      sessionId: 'sess-a',
     },
     ...extra,
   }) as never;
 
-  it('replaces the offline banner and its buttons with one recovery bar on the composer', () => {
-    const onRecover = vi.fn();
-    const onReconnect = vi.fn();
-    renderActive(closedSession('idle'), { devices: [device], onRecover, onReconnect });
-    expect(screen.queryByRole('button', { name: 'Resume on laptop' })).toBeNull();
-    expect(screen.queryByText(/reconnect to pick it back up/i)).toBeNull();
-    const bar = screen.getByRole('status');
-    expect(bar).toHaveAttribute('data-reason', 'offline');
-    expect(within(bar).getByRole('button', { name: 'This session is offline' })).toBeInTheDocument();
-    fireEvent.click(within(bar).getByRole('button', { name: 'Reconnect' }));
-    expect(onRecover).toHaveBeenCalledWith('session-a');
-    expect(onReconnect).not.toHaveBeenCalled();
-  });
-
-  it('offers Resume for an ended session with a known Station, through the same recover()', () => {
-    const onRecover = vi.fn();
-    renderActive(closedSession('ended'), { devices: [device], onRecover });
-    const bar = screen.getByRole('status');
-    expect(bar).toHaveAttribute('data-reason', 'ended');
-    fireEvent.click(within(bar).getByRole('button', { name: 'Resume' }));
-    expect(onRecover).toHaveBeenCalledWith('session-a');
-  });
-
-  it('streams recovery progress with a ✕ that cancels, and Take over that confirms', () => {
-    const onCancelRecovery = vi.fn();
-    const onConfirmRecoveryTakeover = vi.fn();
-    const view = renderActive(
-      closedSession('idle', { recovery: { phase: 'resuming', startedAt: 1, updatedAt: 1, deviceName: 'Laptop' } }),
-      { devices: [device], onCancelRecovery, onConfirmRecoveryTakeover },
-    );
-    expect(screen.getByRole('status')).toHaveAttribute('data-reason', 'resuming');
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(onCancelRecovery).toHaveBeenCalledWith('session-a');
-    view.unmount();
-
-    renderActive(
-      closedSession('idle', { recovery: { phase: 'controller-conflict', startedAt: 1, updatedAt: 1, challengeId: 'c-1' } }),
-      { devices: [device], onCancelRecovery, onConfirmRecoveryTakeover },
-    );
-    fireEvent.click(screen.getByRole('button', { name: 'Take over' }));
-    expect(onConfirmRecoveryTakeover).toHaveBeenCalledWith('session-a');
-  });
-
-  it('shows no recovery bar for a linked session', () => {
-    renderScreen('live');
+  it('shows nothing above the composer while the session is live', () => {
+    renderActive(laptopSession('live'), { devices: [device] });
     expect(screen.queryByRole('status')).toBeNull();
   });
 
-  it('keeps the explicit takeover confirmation for a launch placeholder', async () => {
-    const blocked: LifecycleStatusMsg = {
-      requestId: 'resume-1',
-      revision: 2,
-      stage: 'awaiting-confirmation',
-      outcome: null,
-      reason: 'controller-conflict',
-      result: { challenge: { challengeId: 'challenge-1', runtimeId: 'runtime-1', controllerRevision: 3 } },
-    };
-    const onConfirmTakeover = vi.fn().mockResolvedValue({ ...blocked, stage: 'preparing-link', reason: null, result: null });
-    renderActive(
-      { ...makeSession('connecting'), status: 'initializing', meta: { ...makeSession().meta, kind: 'spawning', channelId: 'session-a' } } as never,
-      { devices: [device], sessionOperation: blocked, onConfirmTakeover },
-    );
-    expect(screen.getByText('Another phone is using this session.')).toBeInTheDocument();
-    expect(onConfirmTakeover).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Close it and open here' }));
-    await waitFor(() => expect(onConfirmTakeover).toHaveBeenCalledWith('resume-1'));
+  it('offers Resume for a session the laptop closed', () => {
+    const onResumeSession = vi.fn();
+    renderActive(laptopSession('ended'), { devices: [device], onResumeSession });
+    const bar = screen.getByRole('status');
+    expect(bar).toHaveTextContent('Session closed on laptop');
+    fireEvent.click(within(bar).getByRole('button', { name: 'Resume' }));
+    expect(onResumeSession).toHaveBeenCalledWith('session-a');
   });
 
-  it('pull-to-refresh hands the gesture to refresh (recent turns when linked, recover otherwise)', async () => {
+  it('says the laptop is offline and retries the laptop channel', () => {
+    const onReconnectLaptop = vi.fn();
+    renderActive(laptopSession('offline'), {
+      devices: [{ ...device, connected: false, lastSeenAt: Date.now() - 5 * 60_000 }],
+      onReconnectLaptop,
+    });
+    const bar = screen.getByRole('status');
+    expect(bar).toHaveTextContent('Laptop offline · last seen 5m ago');
+    fireEvent.click(within(bar).getByRole('button', { name: 'Retry' }));
+    expect(onReconnectLaptop).toHaveBeenCalledWith('station-1');
+  });
+
+  it('pull-to-refresh hands the gesture to refresh', async () => {
     const onRefresh = vi.fn();
-    const { container } = renderActive(closedSession('idle'), { devices: [device], onRefresh });
+    const { container } = renderActive(laptopSession('offline'), { devices: [device], onRefresh });
     const thread = container.querySelector('.thread-scroll') as HTMLElement;
     fireEvent.touchStart(thread, { touches: [{ clientX: 100, clientY: 100 }] });
     fireEvent.touchMove(thread, { touches: [{ clientX: 100, clientY: 140 }] });
@@ -233,22 +187,15 @@ describe('SessionScreen composer liveness', () => {
     await waitFor(() => expect(onRefresh).toHaveBeenCalledWith('session-a'));
   });
 
-  it('disables the composer while connecting and keeps it enabled when live', () => {
-    const rendered = renderScreen('connecting');
-    expect(composerProps.latest).toMatchObject({ disabled: true, disabledReason: 'offline' });
-    expect(screen.getByRole('textbox', { name: 'mock composer' })).toBeDisabled();
-    expect(screen.getByRole('textbox', { name: 'mock composer' })).toHaveAttribute(
-      'placeholder',
-      'Reconnecting… — hold on',
-    );
-
-    rendered.unmount();
-    renderScreen('live');
+  it('keeps the composer usable while offline (prompts queue) and disables it only once closed', () => {
+    const rendered = renderScreen('offline');
     expect(composerProps.latest).toMatchObject({ disabled: false });
-    expect(composerProps.latest?.disabledReason).toBeUndefined();
+    rendered.unmount();
+    renderScreen('ended');
+    expect(composerProps.latest).toMatchObject({ disabled: true });
+    expect(screen.getByRole('textbox', { name: 'mock composer' })).toBeDisabled();
   });
 });
-
 describe('SessionScreen approvals', () => {
   it('renders all three plan-exit approval options and marks the recommended choice', () => {
     const active = makeSession('live');
@@ -336,15 +283,15 @@ describe('SessionScreen desktop keyboard shortcuts', () => {
     }));
     try {
       const active = makeSession('live');
-      const second = { ...makeSession('live'), id: 'session-b', meta: { ...active.meta, channelId: 'b' } };
-      const first = { ...active, meta: { ...active.meta, channelId: 'a' } };
+      const second = { ...makeSession('live'), id: 'session-b', meta: { ...active.meta, key: 'b' } };
+      const first = { ...active, meta: { ...active.meta, key: 'a' } };
       const onSelectSession = vi.fn();
       render(
         <SessionScreen
           active={first as never}
           sessions={[
-            { ...first, meta: { channelId: 'a', title: 'A', kind: 'paired', addedAt: 1, scannedAt: 2 } },
-            { ...second, meta: { channelId: 'b', title: 'B', kind: 'paired', addedAt: 1, scannedAt: 5 } },
+            { ...first, meta: { key: 'a', deviceChannelId: 'd', sessionId: 'a', title: 'A', kind: 'live', addedAt: 2 } },
+            { ...second, meta: { key: 'b', deviceChannelId: 'd', sessionId: 'b', title: 'B', kind: 'live', addedAt: 5 } },
           ] as never}
           activeId="a"
           onPrompt={vi.fn()}
@@ -358,8 +305,7 @@ describe('SessionScreen desktop keyboard shortcuts', () => {
           onAddSession={vi.fn()}
           onRemoveSession={vi.fn()}
           onRenameSession={vi.fn()}
-          onReconnect={vi.fn()}
-          onGoHome={vi.fn()}
+              onGoHome={vi.fn()}
           onLoadEarlier={vi.fn()}
         />,
       );
@@ -455,8 +401,7 @@ describe('SessionScreen direct Discover gesture', () => {
         onOpenDiscover={onOpenDiscover}
         onRemoveSession={vi.fn()}
         onRenameSession={vi.fn()}
-        onReconnect={vi.fn()}
-        onGoHome={vi.fn()}
+          onGoHome={vi.fn()}
         onLoadEarlier={vi.fn()}
       />,
     );

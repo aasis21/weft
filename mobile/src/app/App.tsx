@@ -10,12 +10,7 @@ import { isNativeRuntime } from '@/ui/hooks/usePairing';
 import { useBackHandler } from '@/ui/gestures/backNavigation';
 import { isFlagDone, markFlagDone, ONBOARDING_KEY } from '@/lib/firstRun';
 import { listenForPairingLinks, normalizePairingCode, takePairingLinkFromLocation } from '@/lib/pairingLinkRoute';
-import { sessionAccess, sessionRuntime } from '@/session/runtime/instance';
-import {
-  lifecycleFailureMessage,
-  openFailed,
-  requiresTakeoverConfirmation,
-} from '@/session/access/sessionAccess';
+import { sessionRuntime } from '@/session/runtime/instance';
 
 const StartSessionScreen = lazy(() =>
   import('@/ui/screens/StartSessionScreen').then((module) => ({ default: module.StartSessionScreen })),
@@ -67,7 +62,6 @@ export default function App(): JSX.Element {
   const [exploreOpen, setExploreOpen] = useState(false);
   const [exploreEntry, setExploreEntry] = useState<'home' | 'direct-discover'>('home');
   const [addManual, setAddManual] = useState(false);
-  const [addFromChat, setAddFromChat] = useState(false);
   /** null until the local first-run flag has been read. */
   const [onboardingDone, setOnboardingDone] = useState<boolean | null>(null);
   const [showLanding, setShowLanding] = useState(false);
@@ -90,14 +84,12 @@ export default function App(): JSX.Element {
   }, [snapshot.ready, snapshot.sessions.length, adding, starting, showLanding,
     devicesOpen, deviceDetailsChannelId, terminalChannelId]);
 
-  const removeSession = useCallback((channelId: string): void => {
-    const requestId = snapshot.sessions.find((session) => session.meta.channelId === channelId)
-      ?.spawning?.requestId;
-    void (requestId ? sessionAccess.cancel(requestId) : sessionRuntime.remove(channelId));
-  }, [snapshot.sessions]);
+  const removeSession = useCallback((key: string): void => {
+    void sessionRuntime.remove(key);
+  }, []);
 
   useEffect(() => {
-    void sessionRuntime.init().then(() => sessionAccess.init());
+    void sessionRuntime.init();
     void isFlagDone(ONBOARDING_KEY).then(setOnboardingDone);
   }, []);
 
@@ -140,7 +132,6 @@ export default function App(): JSX.Element {
     window.history.replaceState(null, '');
     setError(null);
     setAddManual(manual);
-    setAddFromChat(false);
     setStarting(false);
     setDevicesOpen(false);
     setDeviceDetailsChannelId(undefined);
@@ -170,6 +161,12 @@ export default function App(): JSX.Element {
     setStartDeviceId(channelId);
     setStartMode(mode);
     setStarting(true);
+  }, []);
+
+  const closeStart = useCallback((): void => {
+    setStarting(false);
+    setStartDeviceId(undefined);
+    setShowLanding(false);
   }, []);
 
   const openDevices = useCallback((): void => {
@@ -232,13 +229,11 @@ export default function App(): JSX.Element {
   }, []);
 
   const handlePair = useCallback(async (raw: string): Promise<void> => {
-    const route = await sessionRuntime.addByQr(normalizePairingCode(raw));
+    const channelId = await sessionRuntime.pairLaptop(normalizePairingCode(raw));
     completeOnboarding();
     setAdding(false);
     setShowLanding(false);
-    if (route.startsWith('listener:')) {
-      openDeviceDetails(route.slice('listener:'.length));
-    }
+    openDeviceDetails(channelId);
   }, [completeOnboarding, openDeviceDetails]);
 
   const closeDeviceScreens = useCallback((): void => {
@@ -308,7 +303,7 @@ export default function App(): JSX.Element {
   }, []);
 
   const activeId = snapshot.activeId;
-  const active = snapshot.sessions.find((s) => s.meta.channelId === activeId) ?? snapshot.sessions[0] ?? null;
+  const active = snapshot.sessions.find((s) => s.meta.key === activeId) ?? snapshot.sessions[0] ?? null;
   const hasSessions = snapshot.sessions.length > 0;
   // Existing users (any real session or paired laptop) never see the welcome, even before the flag is written.
   // The demo's in-page laptop rides a local transport; it never counts as a real pairing.
@@ -343,7 +338,6 @@ export default function App(): JSX.Element {
       <ConnectScreen
         hasSessions={hasSessions}
         initialManual={addManual}
-        fromChat={addFromChat}
         showIntro={showIntro}
         onIntroDone={completeOnboarding}
         error={error}
@@ -432,7 +426,7 @@ export default function App(): JSX.Element {
           sessions={snapshot.sessions}
           activeId={activeId}
           devices={snapshot.devices}
-          onRefreshProjects={(id) => void sessionRuntime.refreshProjects(id)}
+          onReconnect={(id) => sessionRuntime.connectDevice(id)}
           onSetDefault={(id) => sessionRuntime.setDefaultDevice(id)}
           onForget={(id) => sessionRuntime.forgetDevice(id)}
           onStartOnDevice={(id) => openStart(id)}
@@ -466,7 +460,7 @@ export default function App(): JSX.Element {
             device={device}
             controller={sessionRuntime.terminal(terminalChannelId)}
             onBack={() => window.history.back()}
-            onReconnect={() => void sessionRuntime.connectDevice(terminalChannelId)}
+            onReconnect={() => sessionRuntime.connectDevice(terminalChannelId)}
           />
         </Suspense>
       );
@@ -485,7 +479,7 @@ export default function App(): JSX.Element {
             activeId={activeId}
             sessions={snapshot.sessions}
             devices={snapshot.devices}
-            onRefreshProjects={(id) => void sessionRuntime.refreshProjects(id)}
+            onReconnect={(id) => sessionRuntime.connectDevice(id)}
             onStartMonitoring={startDeviceMonitoring}
             onOpenTerminal={openTerminal}
             onStopMonitoring={stopDeviceMonitoring}
@@ -504,15 +498,6 @@ export default function App(): JSX.Element {
             }}
             onStartOnDevice={(id) => openStart(id)}
             onOpenDeviceDetails={(id) => openDeviceDetails(id)}
-            onJoinOffer={(deviceId, offerChannelId) => {
-              closeDeviceScreens();
-              void sessionAccess.open({
-                deviceChannelId: deviceId,
-                target: { kind: 'offer', offerChannelId },
-              }).then((status) => {
-                if (openFailed(status)) setError(lifecycleFailureMessage(status));
-              });
-            }}
             onOpenSession={(id) => {
               closeDeviceScreens();
               sessionRuntime.setActive(id);
@@ -569,26 +554,28 @@ export default function App(): JSX.Element {
           initialMode={startMode}
           initialMessage={startDraft}
           onDraftChange={setStartDraft}
-          onConnectDevice={(id) => void sessionRuntime.connectDevice(id)}
+          onConnectDevice={(id) => sessionRuntime.connectDevice(id)}
           onOpenExplore={openExplore}
-          onOpen={async (intent) => {
-            const status = await sessionAccess.open(intent);
-            if (!openFailed(status) && !requiresTakeoverConfirmation(status)) {
-              setStarting(false);
-              setStartDeviceId(undefined);
-              setShowLanding(false);
-              if (intent.target.kind === 'new') setStartDraft('');
+          onStart={async (intent) => {
+            const outcome = await sessionRuntime.startSession(intent.deviceChannelId, {
+              folder: intent.folder,
+              prompt: intent.prompt,
+              permissionMode: intent.permissionMode,
+            });
+            if (outcome.ok) {
+              closeStart();
+              setStartDraft('');
             }
-            return status;
+            return outcome;
           }}
-          onConfirmTakeover={async (requestId) => {
-            const status = await sessionAccess.confirmTakeover(requestId);
-            if (!openFailed(status) && !requiresTakeoverConfirmation(status)) {
-              setStarting(false);
-              setStartDeviceId(undefined);
-              setShowLanding(false);
-            }
-            return status;
+          onResume={async (intent) => {
+            const outcome = await sessionRuntime.resumeSession(intent.deviceChannelId, {
+              sessionId: intent.sessionId,
+              title: intent.title,
+              cwd: intent.cwd,
+            });
+            if (outcome.ok) closeStart();
+            return outcome;
           }}
           onRefreshSessions={(id, cwd, sort) => void sessionRuntime.refreshSessions(id, cwd, sort)}
           onScanListener={() => openJoin(false)}
@@ -645,23 +632,22 @@ export default function App(): JSX.Element {
       onWorkspaceRequest={requestWorkspace}
       active={active}
       sessions={snapshot.sessions}
-      activeId={active.meta.channelId}
+      activeId={active.meta.key}
       onPrompt={(text, attachments, delivery?: PromptDelivery) =>
-        void sessionRuntime.sendPrompt(active.meta.channelId, text, attachments, delivery)
+        void sessionRuntime.sendPrompt(active.meta.key, text, attachments, delivery)
       }
-      onApprove={(requestId, optionId) => void sessionRuntime.sendApproval(active.meta.channelId, requestId, optionId)}
+      onApprove={(requestId, optionId) => void sessionRuntime.sendApproval(active.meta.key, requestId, optionId)}
       onElicitationRespond={(requestId, action, content) =>
-        void sessionRuntime.sendElicitation(active.meta.channelId, requestId, action, content)
+        void sessionRuntime.sendElicitation(active.meta.key, requestId, action, content)
       }
-      onInterrupt={() => void sessionRuntime.sendInterrupt(active.meta.channelId)}
-      onModeChange={(mode: SessionMode) => void sessionRuntime.sendMode(active.meta.channelId, mode)}
-      onModelChange={(change) => void sessionRuntime.sendModelChange(active.meta.channelId, change)}
-      onCommand={(name, input) => void sessionRuntime.sendCommand(active.meta.channelId, name, input)}
-      onRetry={(itemId) => void sessionRuntime.retryPrompt(active.meta.channelId, itemId)}
+      onInterrupt={() => void sessionRuntime.sendInterrupt(active.meta.key)}
+      onModeChange={(mode: SessionMode) => void sessionRuntime.sendMode(active.meta.key, mode)}
+      onModelChange={(change) => void sessionRuntime.sendModelChange(active.meta.key, change)}
+      onCommand={(name, input) => void sessionRuntime.sendCommand(active.meta.key, name, input)}
+      onRetry={(itemId) => void sessionRuntime.retryPrompt(active.meta.key, itemId)}
       onSelectSession={(id) => sessionRuntime.setActive(id)}
       onAddSession={() => {
         setAddManual(false);
-        setAddFromChat(true);
         setAdding(true);
       }}
       onOpenExplore={openExplore}
@@ -681,18 +667,9 @@ export default function App(): JSX.Element {
       onPinSession={(id, pinned) => void sessionRuntime.pin(id, pinned)}
       onReloadHistory={(id) => sessionRuntime.reloadHistory(id)}
       onArchiveSession={(id) => sessionRuntime.archive(id)}
-      onReconnect={(id) => void sessionRuntime.reconnect(id)}
-      onRecover={(id) => void sessionRuntime.recover(id)}
-      onCancelRecovery={(id) => void sessionRuntime.cancelRecovery(id)}
-      onConfirmRecoveryTakeover={(id) => void sessionRuntime.confirmRecoveryTakeover(id)}
+      onResumeSession={(id) => void sessionRuntime.resumeClosedSession(id)}
+      onReconnectLaptop={(id) => sessionRuntime.connectDevice(id)}
       onRefresh={(id) => sessionRuntime.refresh(id)}
-      onConfirmTakeover={(requestId) => sessionAccess.confirmTakeover(requestId)}
-      sessionOperation={active.spawning ? sessionRuntime.getLifecycleStatus(active.spawning.requestId) : null}
-      onRetrySpawn={(id) => {
-        const requestId = snapshot.sessions.find((session) => session.meta.channelId === id)
-          ?.spawning?.requestId;
-        if (requestId) void sessionAccess.retry(requestId);
-      }}
       onGoHome={() => {
         if (exploreOpen) {
           closeExplore();
