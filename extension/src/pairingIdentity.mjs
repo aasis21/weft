@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Persisted pairing identity: ~/.weft/pairing-identity.json.
-//
-// By default, `weft start` reuses the SAME channelId + keypair across runs so an already-paired
-// phone reconnects without rescanning. A user can explicitly trade that convenience for per-run
-// forward secrecy with `weft set-pairing ephemeral`, or rotate the persistent identity on demand
-// with `weft rotate-pairing`. The in-session `/weft` extension remains per-session and does not
-// use this identity.
+// Persisted pairing identity: ~/.weft/pairing-identity.json — Station's channelId, keypair and the
+// ONE trusted phone key. The same identity is reused across Station runs so a paired phone
+// reconnects without rescanning; `weft rotate-pairing` replaces it.
 import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { exportKeyPair, generateKeyPair, importKeyPair, randomChannelId } from "@aasis21/weft-shared";
-import { weftHome } from "./projects.mjs";
+import { weftHome } from "./weftHome.mjs";
 
 const STORE_FILE = "pairing-identity.json";
 
@@ -121,6 +117,18 @@ export function markPersistedIdentityConnected(channelId, peerPublicKeyB64, { ba
     writeIdentityFile({ ...parsed, everConnected: true, peerPublicKeyB64 }, { baseDir });
   } catch {
     // Not persisted (ephemeral mode) or unreadable — nothing to mark.
+  }
+}
+
+/** Forget the trusted phone (it asked to be forgotten): the next phone must scan a fresh QR. */
+export function forgetPersistedPeer(channelId, { baseDir } = {}) {
+  try {
+    const parsed = JSON.parse(readFileSync(storePath(baseDir), "utf8"));
+    if (parsed?.channelId !== channelId) return;
+    const { peerPublicKeyB64: _forgotten, ...rest } = parsed;
+    writeIdentityFile({ ...rest, everConnected: false }, { baseDir });
+  } catch {
+    // Not persisted or unreadable — nothing to forget.
   }
 }
 

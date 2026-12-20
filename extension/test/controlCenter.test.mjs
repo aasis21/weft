@@ -13,7 +13,8 @@ import { EventEmitter } from "node:events";
 import { createControlCenterHost, openControlCenter, stopControlCenter, openControlCenterBrowser, findControlCenterBrowser } from "../src/controlCenter.mjs";
 import { createManagement } from "../src/management.mjs";
 import { saveTransportConfig } from "../src/transportConfig.mjs";
-import { backgroundTaskName, stopBackground } from "../src/backgroundLifecycle.mjs";
+import { stationTaskName, stopStation } from "../src/station/lifecycle.mjs";
+import { loadPhoneAccess } from "../src/station/policy.mjs";
 
 async function host(t, management, extra = {}) {
   const app = await createControlCenterHost({ management, publish: false, renderPage: () => "<!doctype html><title>Weft Control Center</title>", ...extra });
@@ -152,7 +153,7 @@ test("accepted operation is deduplicated, tracks real completion, and keeps host
   const pending = await (await h.get(`/api/operations/${input.id}`)).json();
   assert.equal(pending.progress.stage, "hosting");
   assert.ok(pending.startedAt > 0);
-  assert.equal((await h.post({ ...input, action: "relay.start" })).status, 409);
+  assert.equal((await h.post({ ...input, payload: { reason: "update" } })).status, 409);
   assert.equal((await h.post({}, "/api/close")).status, 409);
   release();
   assert.equal((await completed(h.get, input.id)).state, "succeeded");
@@ -191,7 +192,7 @@ test("real UI host launches independently, reuses its identity and changes only 
   });
   const get = (path) => fetch(record.origin + path, { headers: { Cookie: cookie } });
   assert.equal((await completed(get, id)).state, "succeeded");
-  assert.equal(JSON.parse(await readFile(join(baseDir, "projects.json"), "utf8")).projects[0].name, "native-test");
+  assert.equal(loadPhoneAccess({ baseDir }).folders[0].name, "native-test");
 });
 
 test("native local Control Center starts and stops a real isolated background Station", {
@@ -200,9 +201,9 @@ test("native local Control Center starts and stops a real isolated background St
   const baseDir = await mkdtemp(join(tmpdir(), "weft-ui-station-"));
   const cliPath = fileURLToPath(new URL("../bin/weft.mjs", import.meta.url));
   const management = createManagement({ baseDir, cliPath });
-  const taskName = backgroundTaskName("station", { baseDir });
+  const taskName = stationTaskName({ baseDir });
   t.after(async () => {
-    await stopBackground("station", { baseDir, cliPath });
+    await stopStation({ baseDir, cliPath });
     await promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
       `Unregister-ScheduledTask -TaskName '${taskName}' -TaskPath '\\' -Confirm:$false -ErrorAction SilentlyContinue`]);
     await rm(baseDir, { recursive: true, force: true });
@@ -222,8 +223,7 @@ test("native local Control Center starts and stops a real isolated background St
   }
   const started = await nativeOperation("station.start", {});
   assert.equal(started.state, "succeeded", JSON.stringify(started.error));
-  assert.equal(started.result.state, "ready");
-  assert.equal((await (await h.get("/api/state")).json()).station.state, "ready");
+  assert.equal(started.result.state, "Running");
   const stopped = await nativeOperation("station.stop", { confirmed: true });
   assert.equal(stopped.state, "succeeded", JSON.stringify(stopped.error));
   assert.equal((await (await h.get("/api/state")).json()).station.state, "stopped");

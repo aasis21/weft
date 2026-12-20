@@ -8,8 +8,7 @@ import { mkdir, readFile, writeFile, rename, unlink } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
 import { createManagement, ManagementError, validateManagementAction, withManagementLock } from "./management.mjs";
 import { renderControlCenterPage } from "./controlCenterPage.mjs";
-import { weftHome } from "./projects.mjs";
-import { getProcessStartTime, verifyProcessIdentity } from "./processIdentity.mjs";
+import { isPidAlive, weftHome } from "./weftHome.mjs";
 import { appendStationLog } from "./stationLog.mjs";
 
 const exec = promisify(execFile);
@@ -41,9 +40,9 @@ export async function inspectControlCenter({ baseDir = weftHome() } = {}) {
       !/^[a-f0-9]{64}$/.test(record.capability ?? "")) {
     throw new ManagementError("invalid-ui-registry", "Invalid local UI identity. No process was contacted.");
   }
-  const proof = await verifyProcessIdentity(record);
-  if (proof?.live === false) return null;
-  if (proof?.live !== true) throw new ManagementError("ui-identity-uncertain", "The UI process identity could not be verified.");
+  // The probe proves identity (capability and instance id); a dead pid or a refused connection
+  // means the record is stale.
+  if (!isPidAlive(record.pid)) return null;
   try {
     const response = await fetch(`${record.origin}/api/probe`, {
       headers: { Cookie: `weft_control=${record.capability}` }, signal: AbortSignal.timeout(2000),
@@ -54,6 +53,7 @@ export async function inspectControlCenter({ baseDir = weftHome() } = {}) {
     }
   } catch (error) {
     if (error instanceof ManagementError) throw error;
+    if (error?.cause?.code === "ECONNREFUSED") return null;
     throw new ManagementError("ui-unresponsive", "The UI process is running but not responding. Do not start a duplicate; retry after checking its status.");
   }
   return record;
@@ -162,7 +162,7 @@ export async function stopControlCenter({ baseDir = weftHome() } = {}) {
 export async function createControlCenterHost({
   baseDir = weftHome(), cliPath, management = createManagement({ baseDir, cliPath }),
   renderPage = renderControlCenterPage, idleMs = 5 * 60_000, publish = true,
-  getStartTime = getProcessStartTime, now = Date.now,
+  now = Date.now,
 } = {}) {
   baseDir = resolve(baseDir);
   const capability = randomBytes(32).toString("hex");
@@ -220,7 +220,7 @@ export async function createControlCenterHost({
       }
       if (url.pathname === "/api/probe") return json(res, 200, { pid: process.pid, instanceId });
       if (url.pathname === "/api/state") return json(res, 200, await management.state());
-      if (url.pathname === "/api/pairing") return json(res, 200, await management.pairing(url.searchParams.get("runtimeId") ?? undefined));
+      if (url.pathname === "/api/pairing") return json(res, 200, await management.pairing());
       if (url.pathname === "/api/update") return json(res, 200, await management.update());
       if (url.pathname === "/api/auth") return json(res, 200, await management.refreshAuthentication());
       if (url.pathname === "/api/diagnostics") return json(res, 200, management.diagnostics());
@@ -276,7 +276,7 @@ export async function createControlCenterHost({
     try {
       await mkdir(baseDir, { recursive: true, mode: 0o700 });
       const tmp = join(baseDir, `${RECORD}.${instanceId}.tmp`);
-      await writeFile(tmp, JSON.stringify({ origin, capability, instanceId, pid: process.pid, processStartedAt: await getStartTime(process.pid) }), { mode: 0o600 });
+      await writeFile(tmp, JSON.stringify({ origin, capability, instanceId, pid: process.pid }), { mode: 0o600 });
       await rename(tmp, join(baseDir, RECORD));
     } catch (error) { await new Promise((done) => server.close(done)); throw error; }
   }

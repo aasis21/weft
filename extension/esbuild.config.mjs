@@ -7,7 +7,6 @@ import { stageNativeRuntime } from "../scripts/native-runtime.mjs";
 import { RELEASE_BUNDLES } from "../scripts/release-layout.mjs";
 
 const outfile = "dist/extension.mjs";
-const sessionLinkOutfile = "dist/sessionLink.mjs";
 
 // Bake the repo-root VERSION into every bundle so the installed extension/CLI report the right
 // version with zero runtime file reads (see src/version.mjs). `define` replaces the bare
@@ -19,7 +18,7 @@ const define = {
 };
 
 await build({
-  entryPoints: ["src/extension.mjs"],
+  entryPoints: ["src/session/extension.mjs"],
   outfile,
   bundle: true,
   platform: "node",
@@ -31,8 +30,6 @@ await build({
     "@github/copilot-sdk",
     "@github/copilot-sdk/extension",
     "node-pty",
-    "./sessionLink.mjs",
-    "./pairingCanvas.mjs",
   ],
   // Bundled CommonJS deps (qrcode, supabase transitive deps) call require("fs").
   // In ESM output esbuild's shim throws "Dynamic require of ... is not supported"
@@ -44,31 +41,14 @@ await build({
   logLevel: "info",
 });
 
-await build({
-  entryPoints: ["src/sessionLink.mjs"],
-  outfile: sessionLinkOutfile,
-  bundle: true,
-  platform: "node",
-  target: "node20",
-  format: "esm",
-  sourcemap: true,
-  define,
-  external: ["node-pty"],
-  banner: {
-    js: "import { createRequire as __weftCreateRequire } from 'node:module'; const require = __weftCreateRequire(import.meta.url);",
-  },
-  logLevel: "info",
-});
-
-// devtunnel.mjs spawns these as SIBLING files, resolved relative to its own import.meta.url at
-// runtime (see RELAY_SERVER_PROCESS_PATH / DEVTUNNEL_HOST_WATCHDOG_PATH). Since the main bundle
-// above inlines everything into a single extension.mjs, each sibling has to be produced (and
-// installed) as ITS OWN standalone bundle — otherwise "./<name>.mjs" resolves to a file that was
-// never written to disk and the spawn dies with ERR_MODULE_NOT_FOUND. Built with the same
-// bundle:true/platform/format so they have zero dependency on files outside dist/ once installed.
+// Release bundles loaded as SIBLING files at runtime (resolved relative to import.meta.url).
+// Since the main bundle above inlines everything into a single extension.mjs, each sibling has to
+// be produced (and installed) as ITS OWN standalone bundle — otherwise "./<name>.mjs" resolves to
+// a file that was never written to disk and the load dies with ERR_MODULE_NOT_FOUND. Built with the
+// same bundle:true/platform/format so they have zero dependency on files outside dist/ once installed.
 //
 const siblingEntrypoints = RELEASE_BUNDLES.filter(({ name }) =>
-  !["extension.mjs", "sessionLink.mjs", "weft.mjs"].includes(name));
+  !["extension.mjs", "weft.mjs"].includes(name));
 for (const { name, entryPoint } of siblingEntrypoints) {
   await build({
     entryPoints: [entryPoint],
@@ -137,5 +117,3 @@ try {
     process.exit(1);
   }
 }
-await import(pathToFileURL(sessionLinkOutfile).href);
-console.log("[verify] session link bundle loads without activating");

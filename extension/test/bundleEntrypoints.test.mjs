@@ -23,13 +23,14 @@ const SIBLING_URL = /new URL\(\s*["']\.\/([A-Za-z0-9_.-]+\.mjs)["']\s*,\s*import
 
 function siblingsReferencedInSrc() {
   const found = new Map();
-  for (const entry of readdirSync(srcDir, { withFileTypes: true })) {
+  for (const entry of readdirSync(srcDir, { withFileTypes: true, recursive: true })) {
     if (!entry.isFile() || !entry.name.endsWith(".mjs")) continue;
-    const text = readFileSync(path.join(srcDir, entry.name), "utf8");
+    const file = path.join(entry.parentPath ?? entry.path, entry.name);
+    const text = readFileSync(file, "utf8");
     for (const match of text.matchAll(SIBLING_URL)) {
       const sibling = match[1];
       if (!found.has(sibling)) found.set(sibling, []);
-      found.get(sibling).push(entry.name);
+      found.get(sibling).push(path.relative(srcDir, file));
     }
   }
   return found;
@@ -37,11 +38,6 @@ function siblingsReferencedInSrc() {
 
 test("every spawnable sibling under src/ is emitted by esbuild and shipped by the installers", () => {
   const siblings = siblingsReferencedInSrc();
-  assert.ok(
-    siblings.size > 0,
-    "found no sibling-file spawns at all — the detection regex has probably drifted from the source",
-  );
-
   const emitted = new Set(RELEASE_BUNDLE_NAMES);
   const shipped = new Set(RELEASE_BUNDLE_NAMES);
 
@@ -71,10 +67,8 @@ test("ship scripts and release CI stage the centralized payload and verify its m
   }
 });
 
-test("the session link is built and shipped beside the dormant session host", () => {
+test("the Copilot extension bundle is built from the session entry and nothing else rides beside it", () => {
   const esbuildConfig = readFileSync(path.join(extensionRoot, "esbuild.config.mjs"), "utf8");
-  assert.match(esbuildConfig, /entryPoints:\s*\["src\/sessionLink\.mjs"\]/);
-  assert.match(esbuildConfig, /sessionLinkOutfile\s*=\s*"dist\/sessionLink\.mjs"/);
-  assert.ok(RELEASE_BUNDLE_NAMES.includes("sessionLink.mjs"));
-  assert.ok(RELEASE_BUNDLE_NAMES.includes("pairingCanvas.mjs"));
+  assert.match(esbuildConfig, /entryPoints:\s*\["src\/session\/extension\.mjs"\]/);
+  assert.deepEqual([...RELEASE_BUNDLE_NAMES].sort(), ["extension.mjs", "weft.mjs"]);
 });

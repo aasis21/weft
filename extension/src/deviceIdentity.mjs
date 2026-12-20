@@ -10,7 +10,7 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { weftHome } from "./projects.mjs";
+import { weftHome } from "./weftHome.mjs";
 
 const DEVICE_ID_FILE = "device-id";
 

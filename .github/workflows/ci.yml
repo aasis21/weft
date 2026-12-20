@@ -50,7 +50,7 @@ jobs:
 
       - name: Dormant extension scale budget
         if: inputs.suite == 'full'
-        run: npm run test:dormant-scale -w @aasis21/weft-extension
+        run: npm run test:idle-budget -w @aasis21/weft-extension
 
       - name: Build production workspaces
         if: inputs.suite == 'full'

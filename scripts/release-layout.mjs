@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 export const RELEASE_BUNDLES = [
-  { name: "extension.mjs", entryPoint: "src/extension.mjs" },
-  { name: "sessionLink.mjs", entryPoint: "src/sessionLink.mjs" },
-  { name: "pairingCanvas.mjs", entryPoint: "src/pairingCanvas.mjs" },
-  { name: "relayServerProcess.mjs", entryPoint: "src/relayServerProcess.mjs" },
-  { name: "devtunnelHostWatchdog.mjs", entryPoint: "src/devtunnelHostWatchdog.mjs" },
+  { name: "extension.mjs", entryPoint: "src/session/extension.mjs" },
   { name: "weft.mjs", entryPoint: "bin/weft.mjs" },
 ];
 

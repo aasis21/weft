@@ -68,9 +68,6 @@ resolve_site_url(){
 }
 
 ext_bundle="$root/extension/dist/extension.mjs"
-session_link_bundle="$root/extension/dist/sessionLink.mjs"
-relay_bundle="$root/extension/dist/relayServerProcess.mjs"
-watchdog_bundle="$root/extension/dist/devtunnelHostWatchdog.mjs"
 weft_cli_bundle="$root/extension/dist/weft.mjs"
 public_bundle="$root/mobile/public/extension.mjs"
 dist_dir="$root/mobile/dist"
@@ -86,24 +83,12 @@ if [ "$SKIP_BUILD" -eq 0 ]; then
   npm run build -w @aasis21/weft-extension >/dev/null
   [ -f "$ext_bundle" ] || { echo "extension build did not produce $ext_bundle" >&2; exit 1; }
   ok "extension/dist/extension.mjs"
-  [ -f "$session_link_bundle" ] || { echo "extension build did not produce $session_link_bundle" >&2; exit 1; }
-  ok "extension/dist/sessionLink.mjs"
-  [ -f "$relay_bundle" ] || { echo "extension build did not produce $relay_bundle" >&2; exit 1; }
-  ok "extension/dist/relayServerProcess.mjs  (spawned as an attached child by the shared devtunnel relay)"
-  [ -f "$watchdog_bundle" ] || { echo "extension build did not produce $watchdog_bundle" >&2; exit 1; }
-  ok "extension/dist/devtunnelHostWatchdog.mjs  (supervises the devtunnel host so it cannot outlive the relay)"
   [ -f "$weft_cli_bundle" ] || { echo "extension build did not produce $weft_cli_bundle" >&2; exit 1; }
   ok "extension/dist/weft.mjs  (standalone Device Station CLI, no repo checkout needed)"
 
   cyan "Refreshing site bits (extension bundle -> mobile/public)"
   cp "$ext_bundle" "$public_bundle"
   ok "mobile/public/extension.mjs  (served as /extension.mjs by the installer)"
-  cp "$session_link_bundle" "$root/mobile/public/sessionLink.mjs"
-  ok "mobile/public/sessionLink.mjs  (loaded only after session activation)"
-  cp "$relay_bundle" "$root/mobile/public/relayServerProcess.mjs"
-  ok "mobile/public/relayServerProcess.mjs  (served as /relayServerProcess.mjs by the installer)"
-  cp "$watchdog_bundle" "$root/mobile/public/devtunnelHostWatchdog.mjs"
-  ok "mobile/public/devtunnelHostWatchdog.mjs  (served as /devtunnelHostWatchdog.mjs by the installer)"
   cp "$weft_cli_bundle" "$root/mobile/public/weft.mjs"
   ok "mobile/public/weft.mjs  (served as /weft.mjs by the installer)"
   for target in win32-x64 win32-arm64 darwin-x64 darwin-arm64; do
@@ -143,8 +128,6 @@ if [ "$SKIP_BUILD" -eq 0 ]; then
 else
   info "skip-build: reusing existing extension/dist and mobile/dist"
   [ -f "$ext_bundle" ] || { echo "no $ext_bundle - run once without --skip-build first" >&2; exit 1; }
-  [ -f "$session_link_bundle" ] || { echo "no $session_link_bundle - run once without --skip-build first" >&2; exit 1; }
-  [ -f "$relay_bundle" ] || { echo "no $relay_bundle - run once without --skip-build first" >&2; exit 1; }
   [ -f "$weft_cli_bundle" ] || { echo "no $weft_cli_bundle - run once without --skip-build first" >&2; exit 1; }
   [ -f "$dist_dir/index.html" ] || { echo "no $dist_dir - run once without --skip-build first" >&2; exit 1; }
 fi

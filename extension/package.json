@@ -3,12 +3,12 @@
   "version": "0.2.78",
   "private": true,
   "type": "module",
-  "description": "Weft session extension for Copilot CLI and local Copilot app sessions. Dormant bootstrap, lazy active runtime, and host-provided @github/copilot-sdk.",
+  "description": "Weft for Copilot CLI and local Copilot app sessions: the Station service the phone talks to, and the session extension that connects each Copilot session to it.",
   "license": "Apache-2.0",
   "scripts": {
     "build": "node esbuild.config.mjs",
     "harness": "node harness/harness.mjs",
-    "test:dormant-scale": "node harness/dormant-scale.mjs",
+    "test:idle-budget": "node --expose-gc harness/idle-budget.mjs",
     "test": "node --test --test-concurrency=1"
   },
   "dependencies": {

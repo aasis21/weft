@@ -107,9 +107,6 @@ function Resolve-SiteUrl([string]$SiteId) {
 
 try {
     $extBundle    = Join-Path $root 'extension\dist\extension.mjs'
-    $sessionLinkBundle = Join-Path $root 'extension\dist\sessionLink.mjs'
-    $relayBundle  = Join-Path $root 'extension\dist\relayServerProcess.mjs'
-    $watchdogBundle = Join-Path $root 'extension\dist\devtunnelHostWatchdog.mjs'
     $weftCliBundle = Join-Path $root 'extension\dist\weft.mjs'
     $publicBundle = Join-Path $root 'mobile\public\extension.mjs'
     $distDir      = Join-Path $root 'mobile\dist'
@@ -133,27 +130,12 @@ try {
         npm run build -w '@aasis21/weft-extension' | Out-Null
         if (-not (Test-Path $extBundle)) { throw "extension build did not produce $extBundle" }
         Ok 'extension/dist/extension.mjs'
-        if (-not (Test-Path $sessionLinkBundle)) { throw "extension build did not produce $sessionLinkBundle" }
-        Ok 'extension/dist/sessionLink.mjs'
-        if (-not (Test-Path $relayBundle)) { throw "extension build did not produce $relayBundle" }
-        Ok 'extension/dist/relayServerProcess.mjs  (spawned as an attached child by the shared devtunnel relay)'
-        if (-not (Test-Path $watchdogBundle)) { throw "extension build did not produce $watchdogBundle" }
-        Ok 'extension/dist/devtunnelHostWatchdog.mjs  (supervises the devtunnel host so it cannot outlive the relay)'
         if (-not (Test-Path $weftCliBundle)) { throw "extension build did not produce $weftCliBundle" }
         Ok 'extension/dist/weft.mjs  (standalone Device Station CLI, no repo checkout needed)'
 
         Step 'Refreshing site bits (extension bundle -> mobile/public)'
         Copy-Item $extBundle $publicBundle -Force
         Ok 'mobile/public/extension.mjs  (served as /extension.mjs by the installer)'
-        $publicSessionLinkBundle = Join-Path $root 'mobile\public\sessionLink.mjs'
-        Copy-Item $sessionLinkBundle $publicSessionLinkBundle -Force
-        Ok 'mobile/public/sessionLink.mjs  (loaded only after session activation)'
-        $publicRelayBundle = Join-Path $root 'mobile\public\relayServerProcess.mjs'
-        Copy-Item $relayBundle $publicRelayBundle -Force
-        Ok 'mobile/public/relayServerProcess.mjs  (served as /relayServerProcess.mjs by the installer)'
-        $publicWatchdogBundle = Join-Path $root 'mobile\public\devtunnelHostWatchdog.mjs'
-        Copy-Item $watchdogBundle $publicWatchdogBundle -Force
-        Ok 'mobile/public/devtunnelHostWatchdog.mjs  (served as /devtunnelHostWatchdog.mjs by the installer)'
         $publicWeftCliBundle = Join-Path $root 'mobile\public\weft.mjs'
         Copy-Item $weftCliBundle $publicWeftCliBundle -Force
         Ok 'mobile/public/weft.mjs  (served as /weft.mjs by the installer)'
@@ -199,7 +181,6 @@ try {
     } else {
         Info 'SkipBuild: reusing existing extension/dist and mobile/dist'
         if (-not (Test-Path $extBundle)) { throw "no $extBundle - run once without -SkipBuild first" }
-        if (-not (Test-Path $sessionLinkBundle)) { throw "no $sessionLinkBundle - run once without -SkipBuild first" }
         if (-not (Test-Path $relayBundle)) { throw "no $relayBundle - run once without -SkipBuild first" }
         if (-not (Test-Path $watchdogBundle)) { throw "no $watchdogBundle - run once without -SkipBuild first" }
         if (-not (Test-Path $weftCliBundle)) { throw "no $weftCliBundle - run once without -SkipBuild first" }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { appendFileSync, chmodSync, existsSync, mkdirSync, renameSync, statSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { weftHome } from "./projects.mjs";
+import { weftHome } from "./weftHome.mjs";
 import { isDiagnosticLoggingEnabled } from "./transportConfig.mjs";
 
 // Persistent, append-only diagnostic log for the Weft Device Station (`weft start`). Terminal

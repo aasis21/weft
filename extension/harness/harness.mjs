@@ -19,7 +19,7 @@ import {
   waitForPeer,
   sayHello,
 } from "@aasis21/weft-shared";
-import { attachRelay } from "../src/relay.mjs";
+import { attachRelay } from "../src/session/phoneRelay.mjs";
 
 const auto = process.argv.includes("--auto");
 

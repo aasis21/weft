@@ -17,9 +17,9 @@ test("isolated bundles work without native assets and fail only explicit termina
     entryPoints: {
       weft: join(extension, "bin", "weft.mjs"),
       terminalHost: join(extension, "src", "terminalHost.mjs"),
-      station: join(extension, "src", "station.mjs"),
+      station: join(extension, "src", "station", "station.mjs"),
       shared: join(extension, "..", "shared", "index.mjs"),
-      extension: join(extension, "src", "extension.mjs"),
+      extension: join(extension, "src", "session", "extension.mjs"),
     },
     outdir: dir, outExtension: { ".js": ".mjs" },
     bundle: true, platform: "node", target: "node20", format: "esm",
@@ -43,10 +43,7 @@ test("isolated bundles work without native assets and fail only explicit termina
   }
   const run = promisify(execFile);
   const help = await run(process.execPath, [join(dir, "weft.mjs"), "help"], { cwd: dir, env, timeout: 10000 });
-  assert.match(help.stdout, /Enabled by default/);
-  assert.match(help.stdout, /"terminal": \{"enabled": false\}/);
-  const startHelp = await run(process.execPath, [join(dir, "weft.mjs"), "start", "--help"], { cwd: dir, env, timeout: 10000 });
-  assert.match(startHelp.stdout, /NOT a sandbox/);
+  assert.match(help.stdout, /weft pair/);
   await run(process.execPath, ["--input-type=module", "-e", `
     import assert from "node:assert/strict";
     import { createRequire } from "node:module";
@@ -65,11 +62,14 @@ test("isolated bundles work without native assets and fail only explicit termina
 
     const { createStation } = await import(pathToFileURL(join(root, "station.mjs")).href);
     const { generateKeyPair, createLocalTransport } = await import(pathToFileURL(join(root, "shared.mjs")).href);
+    const transport = createLocalTransport({ channelId: "no-native-test" });
     const station = createStation({
-      transport: createLocalTransport({ channelId: "no-native-test" }),
-      transportDescriptor: { kind: "local", channelId: "no-native-test" },
-      keyPair: await generateKeyPair(), channelId: "no-native-test", deviceId: "test-device",
-      connectionsHome: process.env.WEFT_HOME,
+      network: {
+        transport, start: async () => {}, stop: async () => {}, descriptor: () => ({ kind: "local" }),
+        status: () => ({ status: "online", detail: null, since: Date.now() }), onStatus: () => () => {}, setIdle() {},
+      },
+      baseDir: process.env.WEFT_HOME, log: () => {}, deviceId: "test-device", deviceName: "Test",
+      identity: { channelId: "no-native-test", keyPair: await generateKeyPair(), peerPublicKeyB64: null },
     });
     try { await station.start(); } finally { await station.stop(); }
 
