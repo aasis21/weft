@@ -38,7 +38,6 @@ import {
   normalizeKeepAwakeDuration,
   parseSessionFrame,
   parseStationFrame,
-  prompt as promptMessage,
   sessionFrame,
   sessionList,
   stationDenied,
@@ -93,6 +92,8 @@ const defaultLog = (event, fields = {}, level = "info") => appendStationLog(even
  * @param {(event: string, fields?: object, level?: string) => void} [options.log]
  * @param {string} [options.baseDir] - Weft home (tests use a temporary one)
  * @param {{ channelId: string, keyPair: object, peerPublicKeyB64: string|null }} [options.identity]
+ * @param {string[]|null} [options.previousSessionIds] - sessions connected when the previous Station
+ *   run ended (from its status file); a phone hello waits for them to redial (null: unknown)
  * @param {() => void} [options.onChange] - status, phone, lease or session list changed
  */
 export function createStation({
@@ -116,6 +117,7 @@ export function createStation({
   pairingTtlMs = PAIRING_TTL_MS,
   timing = {},
   platform = process.platform,
+  previousSessionIds = null,
   onChange = () => {},
 } = {}) {
   if (!network?.transport) throw new Error("Station: a network with a transport is required");
@@ -126,6 +128,8 @@ export function createStation({
     diagnoseAfterMs: STATION_TIMING.LAUNCH_DIAGNOSE_AFTER_MS,
     tokenTtlMs: STATION_TIMING.LAUNCH_TOKEN_TTL_MS,
     policyDebounceMs: 150,
+    // After a Station start, sessions redial within 0.5-5 s; answer a phone hello once they are back.
+    startupHoldMs: 6_000,
     ...timing,
   };
   const stationDeviceId = deviceId ?? getOrCreateDeviceId({ baseDir });
@@ -149,7 +153,6 @@ export function createStation({
   let pipeServer = null;
   let started = false;
   let stopped = false;
-  let transportStatusStop = null;
   let networkStatusStop = null;
   let keepAwakeUnsub = null;
 
@@ -163,6 +166,12 @@ export function createStation({
   let lastSessionsJson = null;
   let sessionsTimer = null;
   let lastStatusKey = null;
+  let readying = null;
+  // Last launch frame per request, kept for LAUNCH_TOKEN_TTL_MS so a reconnecting phone learns results.
+  const launchFrames = new Map();
+  let sessionsReturned = null;
+  const sessionsReturnedPromise = new Promise((resolve) => { sessionsReturned = resolve; });
+  let holdTimer = null;
 
   const presence = createPhonePresence({
     silenceMs: t.silenceMs,
@@ -192,11 +201,12 @@ export function createStation({
       safeLog("session.connected", { sessionId, kind: hello.host });
       if (hello.launchToken) {
         const bound = launcher.bind(hello.launchToken, sessionId);
-        if (bound?.prompt) {
-          const denied = router.deliver(sessionId, promptMessage(bound.prompt));
-          if (denied) safeLog("launch.prompt_not_delivered", { reason: denied }, "warn");
+        // The session runs the phone's first prompt whether or not the phone is still connected.
+        if (bound?.prompt && !router.send(sessionId, { t: PIPE_FRAME.PROMPT, text: bound.prompt })) {
+          safeLog("launch.prompt_not_delivered", { sessionId }, "warn");
         }
       }
+      if (previousSessionIds && previousSessionIds.every((id) => router.has(id))) sessionsReturned();
     },
     onSessionEnded: (sessionId, { abnormal, reason }) => {
       safeLog("session.ended", { sessionId, reason: abnormal ? "closed" : reason });
@@ -227,7 +237,7 @@ export function createStation({
     log: (event, fields, level) => safeLog(event, fields, level),
     onUpdate: (update) => {
       if (update.state !== LAUNCH_STATE.LAUNCHING) safeLog("launch.result", { state: update.state, reason: update.reason ?? undefined });
-      void sendToPhone(stationLaunch(update));
+      void sendLaunch(update);
     },
   });
 
@@ -419,6 +429,58 @@ export function createStation({
     notifyChange();
   }
 
+  // ---- readiness: snapshot first, then sessions stream ------------------------------------------------
+
+  function startSessionsHold() {
+    if (previousSessionIds && previousSessionIds.every((id) => router.has(id))) {
+      sessionsReturned();
+      return;
+    }
+    holdTimer = setTimeout(() => sessionsReturned(), t.startupHoldMs);
+    holdTimer.unref?.();
+  }
+
+  /**
+   * Send the snapshot and mark the phone ready only once it was sent. `force` resends it to an
+   * already-ready phone (a new hello). Pending and recent launch results follow the snapshot.
+   */
+  function answerHello(bound, { force }) {
+    if (readying?.bound === bound) return readying.promise;
+    const promise = (async () => {
+      await sessionsReturnedPromise;
+      if (bound !== channel || stopped || (phoneReady && !force)) return;
+      if (!(await sendToPhone(snapshot(), { requireReady: false })) || bound !== channel) return;
+      lastStatusKey = statusKey(currentStatus());
+      if (!phoneReady) {
+        phoneReady = true;
+        router.setPhoneReady(true);
+        notifyChange();
+      }
+      await resendLaunches();
+    })().finally(() => {
+      if (readying?.promise === promise) readying = null;
+    });
+    readying = { bound, promise };
+    return promise;
+  }
+
+  function pruneLaunchFrames() {
+    const oldest = Date.now() - t.tokenTtlMs;
+    for (const [requestId, entry] of launchFrames) if (entry.at < oldest) launchFrames.delete(requestId);
+  }
+
+  async function sendLaunch(update) {
+    const frame = stationLaunch(update);
+    pruneLaunchFrames();
+    launchFrames.set(frame.requestId, { frame, at: Date.now() });
+    return sendToPhone(frame);
+  }
+
+  async function resendLaunches() {
+    pruneLaunchFrames();
+    for (const { frame } of [...launchFrames.values()]) await sendToPhone(frame);
+  }
+
   // ---- "station" topic ----------------------------------------------------------------------------
 
   async function handleStationFrame(message, bound) {
@@ -427,19 +489,16 @@ export function createStation({
     const frame = parseStationFrame(message);
     if (!frame) return;
     switch (frame.eventSubtype) {
-      case STATION_FRAME.HELLO: {
-        await sendToPhone(snapshot(), { requireReady: false });
-        if (bound !== channel) return;
-        lastStatusKey = statusKey(currentStatus());
-        phoneReady = true;
-        router.setPhoneReady(true);
-        notifyChange();
+      case STATION_FRAME.HELLO:
+        // Waits for redialing sessions after a Station start; never blocks the receive order.
+        void answerHello(bound, { force: true });
         return;
-      }
       case STATION_FRAME.WATCH:
         return;
       case STATION_FRAME.PING:
         await sendToPhone(stationPong(frame.id), { requireReady: false });
+        // A snapshot that never arrived is resent until one does.
+        if (!phoneReady) void answerHello(bound, { force: false });
         return;
       // Launches can wait seconds for a terminal; never hold up the channel's receive order (pings).
       case STATION_FRAME.START:
@@ -464,10 +523,10 @@ export function createStation({
       return;
     }
     if (!directoryExists(decision.path)) {
-      await sendToPhone(stationLaunch({
+      await sendLaunch({
         requestId: frame.requestId, state: LAUNCH_STATE.FAILED, reason: "folder-missing",
         message: "That folder no longer exists on the laptop.",
-      }), { requireReady: false });
+      });
       return;
     }
     const mode = frame.permissionMode === "default" ? "default" : policy.launchPermissionMode;
@@ -482,7 +541,7 @@ export function createStation({
         await deny({ request: STATION_FRAME.RESUME, reason: DENIAL_REASON.SESSION_HIDDEN, requestId, sessionId });
         return;
       }
-      await sendToPhone(stationLaunch({ requestId, state: LAUNCH_STATE.CONNECTED, sessionId }), { requireReady: false });
+      await sendLaunch({ requestId, state: LAUNCH_STATE.CONNECTED, sessionId });
       return;
     }
     let saved = null;
@@ -497,10 +556,10 @@ export function createStation({
       return;
     }
     if (!directoryExists(saved.cwd)) {
-      await sendToPhone(stationLaunch({
+      await sendLaunch({
         requestId, state: LAUNCH_STATE.FAILED, reason: "folder-missing",
         message: "This session's folder no longer exists on the laptop.",
-      }), { requireReady: false });
+      });
       return;
     }
     await launcher.launch({ requestId, cwd: saved.cwd, mode: policy.launchPermissionMode, resumeSessionId: sessionId });
@@ -795,10 +854,9 @@ export function createStation({
       onControl: (command, payload) => handleControlRequest(command, payload),
     });
     networkStatusStop = network.onStatus?.(() => onNetworkStatus()) ?? null;
-    transportStatusStop = network.transport.onStatus?.((state) => {
-      // Station's own link dropped: the phone cannot be reached, so stop streaming to it.
-      if (state === "disconnected" && channel) unbindPhone("transport");
-    }) ?? null;
+    // Station's own transport status is deliberately not watched here: a blip (e.g. a Supabase
+    // rejoin) leaves the phone's key valid. Only phone silence or a new handshake ends a binding.
+    startSessionsHold();
     rebuildPairingGrant();
     const listener = await listenForPeers({
       transport: network.transport,
@@ -821,6 +879,8 @@ export function createStation({
     if (stopped) return;
     stopped = true;
     unbindPhone("stopping", { quiet: true });
+    if (holdTimer) clearTimeout(holdTimer);
+    sessionsReturned();
     presence.stop();
     launcher.stop();
     if (pairingGrantTimer) clearTimeout(pairingGrantTimer);
@@ -829,7 +889,6 @@ export function createStation({
     pairingStop = null;
     policyWatch?.stop();
     networkStatusStop?.();
-    transportStatusStop?.();
     try {
       keepAwakeUnsub?.();
     } catch {

@@ -62,6 +62,7 @@ export function connectSessionToStation({
   pipeOptions = {},
   onStateChange = () => {},
   onReload = () => {},
+  onPrompt = () => {},
 } = {}) {
   if (!identity?.sessionId) throw new Error("Station client: identity.sessionId is required");
   let meta = { title: identity.title ?? "" };
@@ -106,6 +107,14 @@ export function connectSessionToStation({
       }
       if (frame.t === PIPE_FRAME.MSG && frame.m && typeof frame.m === "object" && typeof frame.m.eventType === "string") {
         channel?.deliver(frame.m);
+        return;
+      }
+      if (frame.t === PIPE_FRAME.PROMPT && typeof frame.text === "string" && frame.text) {
+        try {
+          onPrompt(frame.text);
+        } catch {
+          // the prompt is best-effort
+        }
         return;
       }
       if (frame.t === PIPE_FRAME.RELOAD) {

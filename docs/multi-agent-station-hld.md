@@ -1,5 +1,7 @@
 # Multi-agent Weft Station: high-level design
 
+> Superseded by [design/0.3.0-hld.md](design/0.3.0-hld.md) for Station lifecycle, pairing and session connections.
+
 Status: draft for discussion; not implemented, installed, or released.
 Created: 2026-11-07.
 Scope: optional Copilot, Codex, and Claude integrations, centered on Device Station.

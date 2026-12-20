@@ -42,7 +42,8 @@ workflow (`gh workflow run docs.yml`).
 | Documentation topic | Source of truth |
 | --- | --- |
 | CLI commands, updates, and installation effects | `extension/bin/weft.mjs` |
-| Registered projects and default folders | `extension/src/projects.mjs` |
+| Phone access policy, folders and default folder | `extension/src/station/policy.mjs` |
+| Station lifecycle, status names and reliability | `extension/src/station/`, `docs/resilience-design.md` |
 | Relay settings and persistent identity | `extension/src/transportConfig.mjs`, `extension/src/pairingIdentity.mjs`, `shared/pairing.mjs` |
 | Phone workflow and visible labels | `mobile/src/ui/screens/`, `mobile/src/app/App.tsx` |
 | Device health and platform limits | `extension/src/deviceTelemetry.mjs`, `mobile/src/ui/screens/DeviceDetailsScreen.tsx` |

@@ -10,7 +10,7 @@ import { execFileSync } from "node:child_process";
 import {
   WORKSPACE_LIMITS,
   createLocalTransport, SecureChannel, generateKeyPair, deriveSessionKey, randomChannelId,
-  workspaceRequest, ATTENTION_CAPABILITY, WORKSPACE_CAPABILITY, SESSION_FILES_CAPABILITY, interrupt, stateRequest,
+  workspaceRequest, watchRequest, ATTENTION_CAPABILITY, WORKSPACE_CAPABILITY, SESSION_FILES_CAPABILITY, interrupt, stateRequest,
 } from "@aasis21/weft-shared";
 import { createWorkspaceView } from "../../src/session/workspaceView.mjs";
 import { createSessionFiles } from "../../src/session/sessionFiles.mjs";
@@ -564,6 +564,7 @@ test("workspace capabilities follow sharing grants and directory permissions wit
     streamStore: await createSessionStreamStore({ persist: false }),
     workspaceView: async () => view });
   t.after(async () => { view.close(); await relay.stop(); });
+  emit(watchRequest("open-chat", "detail", 120_000));
   assert.deepEqual(sent.find((message) => message.eventSubtype === "channel_up").msg.capabilities, [ATTENTION_CAPABILITY]);
   assert.equal(sent.filter((message) => message.eventSubtype === "log").length, 0);
   assert.equal(pathChecks, 0);

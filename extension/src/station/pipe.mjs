@@ -12,7 +12,7 @@
 //                       msg{m}  meta{title?, busy?, pendingApprovals?, pendingForms?, lastActivityAt?}
 //                       visibility{visible}  bye{reason}
 //   Station -> session  welcome{phoneConnected, visible}  phone{connected, visible}  msg{m}
-//                       reload{whenIdle}
+//                       reload{whenIdle}  prompt{text}
 //   local tool -> Station  control{secret, command, payload}  ->  result{ok, result | error}
 // A pipe that closes without bye is an abnormal end (the session process died).
 import { createConnection, createServer } from "node:net";
@@ -42,6 +42,8 @@ export const PIPE_FRAME = Object.freeze({
   BYE: "bye",
   // Station -> session: reload the Weft extension (after `weft update`), optionally once idle.
   RELOAD: "reload",
+  // Station -> session: run this prompt (the phone's first prompt for a session it started).
+  PROMPT: "prompt",
   // Local tools (Control Center, `weft` CLI) -> Station: one authenticated request, one result.
   CONTROL: "control",
   RESULT: "result",

@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
-import { EVENT_TYPE, SUBTYPE, catchUpRequest, prompt } from "@aasis21/weft-shared";
+import { EVENT_TYPE, SUBTYPE, catchUpRequest, prompt, watchRequest } from "@aasis21/weft-shared";
 import { PIPE_FRAME, startStationPipeServer } from "../../src/station/pipe.mjs";
 import { connectSessionToStation } from "../../src/session/stationClient.mjs";
 import { attachRelay } from "../../src/session/phoneRelay.mjs";
@@ -264,7 +264,13 @@ test("with the phone away the session streams nothing, and the phone catches up 
   const page = await waitFor(() => station.framesOf(PIPE_FRAME.MSG).find((frame) => frame.m.eventSubtype === SUBTYPE.CONTROL.CATCH_UP_PAGE), "catch-up page");
   assert.deepEqual(page.m.msg.items.map((item) => item.message.eventSubtype), [SUBTYPE.STREAM.ASSISTANT_MESSAGE, SUBTYPE.STREAM.USER_MESSAGE]);
 
-  copilot.emit({ type: "assistant.message", id: "e3", data: { content: "live now", messageId: "m2" } });
+  // Until the phone opens the chat (detail watch), a rebound session streams nothing.
+  copilot.emit({ type: "assistant.message", id: "e3", data: { content: "before watch", messageId: "m2" } });
+  await sleep(50);
+  assert.ok(!station.framesOf(PIPE_FRAME.MSG).some((frame) => frame.m.msg?.content === "before watch"));
+  station.toSession(watchRequest("open-chat", "detail", 120_000));
+  await waitFor(() => station.framesOf(PIPE_FRAME.MSG).some((frame) => frame.m.eventSubtype === SUBTYPE.CONTROL.WATCH_STATE), "watch acknowledged");
+  copilot.emit({ type: "assistant.message", id: "e4", data: { content: "live now", messageId: "m3" } });
   await waitFor(() => station.framesOf(PIPE_FRAME.MSG).some((frame) => frame.m.msg?.content === "live now"), "live event");
   station.toSession(prompt("from the phone"));
   await waitFor(() => copilot.sent.some((options) => options.prompt === "from the phone"), "prompt reached Copilot");
@@ -289,4 +295,18 @@ test("ending the session says bye to Station and announces the end to a connecte
   await waitFor(() => station.latest().closed !== undefined, "closed");
   assert.equal(station.latest().closed, "routine");
   assert.ok(station.framesOf(PIPE_FRAME.MSG).some((frame) => frame.m.eventSubtype === SUBTYPE.CONTROL.CHANNEL_DOWN));
+});
+
+test("a prompt from Station runs in Copilot even while no phone is connected", async () => {
+  const station = await fakeStation();
+  const { copilot } = await startExtension(station);
+  await waitFor(() => station.connections.length === 1, "hello");
+  station.latest().connection.send({ t: PIPE_FRAME.PROMPT, text: "start with the tests" });
+  await waitFor(() => copilot.sent.some((options) => options.prompt === "start with the tests"), "prompt queued");
+  assert.equal(copilot.sent.find((options) => options.prompt === "start with the tests").mode, "enqueue");
+  copilot.emit({ type: "user.message", id: "u1", data: { content: "start with the tests" } });
+  station.phone(true, true);
+  station.toSession(catchUpRequest(null, 0, 50));
+  const page = await waitFor(() => station.framesOf(PIPE_FRAME.MSG).find((frame) => frame.m.eventSubtype === SUBTYPE.CONTROL.CATCH_UP_PAGE), "catch-up");
+  assert.equal(page.m.msg.items[0].message.msg.origin, "phone", "the echo is attributed to the phone, not re-sent as terminal input");
 });

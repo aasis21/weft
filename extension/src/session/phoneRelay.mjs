@@ -57,22 +57,26 @@ const knownWorkspaceError = (error) =>
   (error instanceof WorkspaceError || error instanceof SessionFilesError || error instanceof FileSharingError) && WORKSPACE_CODES.includes(error.code);
 
 const DEFAULT_HEARTBEAT_MS = 15_000;
-const WATCH_LEASE_DEFAULT_MS = 60_000;
 const WATCH_OFF_COOLDOWN_MS = 5_000;
+/** How long a watch_request stays valid without renewal, per level: [minimum, default, maximum]. */
+export const WATCH_LEASE_MS = Object.freeze({
+  detail: Object.freeze([15_000, 60_000, 120_000]),
+  // The phone renews compact watches rarely (list view, backgrounded app), so they last longer.
+  compact: Object.freeze([6 * 60_000, 6 * 60_000, 15 * 60_000]),
+});
 
 /**
  * The phone's watch level for this session (watch_request): "detail" streams everything,
- * "compact" sends status summaries, "off" sends nothing. Before the phone negotiates, the level is
- * "detail"; a level lapses to "off" when its lease is not renewed.
+ * "compact" sends a session_status when the summary changes, "off" sends nothing. Until the phone
+ * asks (after every rebind) the level is "off"; a level lapses to "off" when not renewed in time.
  */
-export function createWatchLease({ now = Date.now, leaseMs = WATCH_LEASE_DEFAULT_MS, cooldownMs = WATCH_OFF_COOLDOWN_MS } = {}) {
-  let negotiated = false;
+export function createWatchLease({ now = Date.now, cooldownMs = WATCH_OFF_COOLDOWN_MS } = {}) {
   let id = null;
   let level = "off";
   let expiresAt = 0;
   const retired = new Set();
   return {
-    get level() { return !negotiated ? "detail" : now() < expiresAt ? level : "off"; },
+    get level() { return now() < expiresAt ? level : "off"; },
     update(request) {
       if (
         typeof request?.watchId !== "string" || !request.watchId.trim() ||
@@ -84,9 +88,9 @@ export function createWatchLease({ now = Date.now, leaseMs = WATCH_LEASE_DEFAULT
         retired.add(id);
         if (retired.size > 128) retired.delete(retired.values().next().value);
       }
-      negotiated = true;
       id = request.watchId;
-      const duration = Math.max(15_000, Math.min(120_000, request.leaseMs ?? leaseMs));
+      const [minimum, fallback, maximum] = WATCH_LEASE_MS[request.level] ?? WATCH_LEASE_MS.detail;
+      const duration = Math.max(minimum, Math.min(maximum, request.leaseMs ?? fallback));
       if (request.level === "off") {
         retired.add(id);
         expiresAt = Math.min(expiresAt, now() + cooldownMs);
@@ -97,7 +101,6 @@ export function createWatchLease({ now = Date.now, leaseMs = WATCH_LEASE_DEFAULT
       return { watchId: id, level: request.level, leaseMs: request.level === "off" ? cooldownMs : duration };
     },
     reset() {
-      negotiated = false;
       id = null;
       level = "off";
       expiresAt = 0;
@@ -574,16 +577,25 @@ export async function attachRelay({
     pendingForms: elicitations.snapshotPending().length,
     unseenReplies: streamStore.countUnseenReplies(phoneSeenPosition?.epoch ?? null, phoneSeenPosition?.cursor ?? 0),
   });
+  // The last session_status sent on this binding; a status is sent only when the phone-visible
+  // summary (busy, pending prompts, unseen replies) changed.
+  let lastStatusKey = null;
   const sendSafe = async (msg, target = channel, capture = true) => {
     if (capture) msg = await captureMessage(msg);
     if (!channel || target !== channel) return;
     const level = watch.level;
     if ([EVENT_TYPE.STREAM, EVENT_TYPE.APPROVAL, EVENT_TYPE.ELICITATION].includes(msg.eventType) && level !== "detail") {
-      if (level === "compact" && msg.eventSubtype !== SUBTYPE.STREAM.ASSISTANT_DELTA && msg.eventSubtype !== SUBTYPE.STREAM.INTENT) {
-        msg = currentSessionStatus();
-      } else return;
+      if (level !== "compact") return;
+      msg = currentSessionStatus();
     }
-    if (msg.eventSubtype === SUBTYPE.CONTROL.HEARTBEAT && level === "off") return;
+    if (msg.eventSubtype === SUBTYPE.CONTROL.HEARTBEAT && level !== "detail") return;
+    if (msg.eventSubtype === SUBTYPE.CONTROL.SESSION_STATUS) {
+      // The open chat (detail) also follows the catch-up position; the list (compact) does not.
+      const { busy, pendingApprovals, pendingForms, unseenReplies, epoch, cursor } = msg.msg;
+      const key = JSON.stringify([busy, pendingApprovals, pendingForms, unseenReplies, ...(level === "detail" ? [epoch, cursor] : [])]);
+      if (key === lastStatusKey) return;
+      lastStatusKey = key;
+    }
     try {
       await channel.send(msg);
     } catch {
@@ -675,7 +687,7 @@ export async function attachRelay({
         lastTitle = title;
         reportMeta();
       }
-      if (!channel || watch.level === "off") return;
+      if (!channel || watch.level !== "detail") return;
       // Carry the store's latest turn_index so a connected phone keeps a fresh forward cursor
       // (readLatestTurnIndex is best-effort and returns null on any read failure), plus the
       // authoritative busy flag so a dropped assistant.idle self-corrects within one beat.
@@ -771,7 +783,13 @@ export async function attachRelay({
               Number.isSafeInteger(msg.msg.seenCursor) && msg.msg.seenCursor >= 0) {
             phoneSeenPosition = { epoch: msg.msg.seenEpoch, cursor: msg.msg.seenCursor };
           }
-          if (ack) await reply(watchState(ack.watchId, ack.level, ack.leaseMs));
+          if (!ack) return;
+          await reply(watchState(ack.watchId, ack.level, ack.leaseMs));
+          // A list view starts from the current summary, then hears only changes.
+          if (ack.level === "compact") {
+            lastStatusKey = null;
+            await reply(currentSessionStatus());
+          }
         })().catch((error) => logger(`Weft watch request failed: ${error.message}`, { level: "warning" }));
         return;
       }
@@ -856,6 +874,7 @@ export async function attachRelay({
 
   function detach() {
     lastPeerContactAt = null;
+    lastStatusKey = null;
     phoneSeenPosition = null;
     deliveryGeneration++;
     outbound.length = 0;
@@ -904,12 +923,25 @@ export async function attachRelay({
     await streamStore.close();
   }
 
+  /** Run a phone-authored prompt that arrived outside a binding (queued after any current turn). */
+  async function submitPrompt(text) {
+    if (stopped || typeof text !== "string" || !text) return;
+    promptOrigin.record(text);
+    try {
+      await session.send?.({ prompt: text, mode: "enqueue" });
+    } catch (error) {
+      promptOrigin.forget(text);
+      logger(`Weft prompt relay failed: ${error?.message ?? error}`, { level: "warning" });
+    }
+  }
+
   if (channel) await rebind(channel);
   reportMeta();
   return {
     stop,
     detach,
     rebind,
+    submitPrompt,
     onPermissionRequest: approvals.onPermissionRequest,
     get attached() {
       return channel !== null;

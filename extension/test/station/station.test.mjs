@@ -60,9 +60,21 @@ function fakeNetwork(channelId) {
   const transport = createLocalTransport({ channelId });
   const sent = [];
   const publish = transport.publish.bind(transport);
+  const failures = { station: 0 };
   transport.publish = async (event, envelope) => {
+    if (event === "station" && failures.station > 0) {
+      failures.station -= 1;
+      throw new Error("synthetic publish failure");
+    }
     if (event !== EVENT_TYPE.PAIR) sent.push(event);
     return publish(event, envelope);
+  };
+  const transportStatus = new Set();
+  const onStatus = transport.onStatus.bind(transport);
+  transport.onStatus = (handler) => {
+    transportStatus.add(handler);
+    const stop = onStatus(handler);
+    return () => { transportStatus.delete(handler); stop(); };
   };
   let current = { status: STATION_STATUS.ONLINE, detail: null, since: Date.now() };
   const handlers = new Set();
@@ -72,6 +84,8 @@ function fakeNetwork(channelId) {
     transport,
     sent,
     idle,
+    failures,
+    emitTransportStatus: (state) => { for (const handler of transportStatus) handler(state); },
     start: async () => transport.connect(),
     stop: async () => transport.close(),
     descriptor: () => ({ kind: "local", channelId }),
@@ -120,7 +134,7 @@ const quietTerminal = () => ({
   stop: async () => {},
 });
 
-async function harness({ timing = {}, sessionsApi, launchSession, diagnoseLaunch, closeLaunchConsole, sessions = true } = {}) {
+async function harness({ timing = {}, sessionsApi, launchSession, diagnoseLaunch, closeLaunchConsole, sessions = true, previousSessionIds = null } = {}) {
   const home = mkdtempSync(join(tmpdir(), "weft-station-"));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   const folder = join(home, "work");
@@ -150,7 +164,8 @@ async function harness({ timing = {}, sessionsApi, launchSession, diagnoseLaunch
     clipboardApi: { supported: false },
     keepAwakeApi: { supported: false },
     terminalHostFactory: quietTerminal,
-    timing: { sessionsDebounceMs: 20, policyDebounceMs: 20, ...timing },
+    previousSessionIds,
+    timing: { sessionsDebounceMs: 20, policyDebounceMs: 20, startupHoldMs: 0, ...timing },
   });
   await network.start();
   await station.start();
@@ -161,13 +176,15 @@ async function harness({ timing = {}, sessionsApi, launchSession, diagnoseLaunch
   async function addSession(sessionId, cwd, { launchToken = null } = {}) {
     const relay = fakeRelay();
     const states = [];
+    const prompts = [];
     const client = connectSessionToStation({
       identity: { sessionId, host: "cli", cwd, version: "test", title: sessionId, launchToken },
       relay,
       pipeOptions,
       onStateChange: (state) => states.push(state),
+      onPrompt: (text) => prompts.push(text),
     });
-    live[sessionId] = { client, relay, states };
+    live[sessionId] = { client, relay, states, prompts };
     client.start();
     cleanups.push(() => client.close("test_end"));
     await waitFor(() => client.state().stationConnected, `${sessionId} connected`);
@@ -319,7 +336,7 @@ test("start launches Copilot in an allowed folder and binds the launch token to 
   assert.equal(launches[0].mode, "allow-all");
   assert.equal(launches[0].resumeSessionId, null);
   // The phone's prompt is handed to the new session once it is connected.
-  await waitFor(() => h.sessions["fresh-1"].relay.received.some((message) => message.msg?.text === "build it"), "prompt delivered");
+  await waitFor(() => h.sessions["fresh-1"].prompts.includes("build it"), "prompt delivered");
 
   await phone.channel.send(stationStart({ requestId: "r2", folder: h.outside }));
   const denied = await waitFor(() => phone.frames(STATION_FRAME.DENIED).find((frame) => frame.requestId === "r2"), "start denied");
@@ -431,4 +448,79 @@ test("a second phone with a different key cannot pair once one phone is trusted"
   const token = h.station.pairingPayload.token;
   await helloPhone(h, { pairingToken: token });
   await assert.rejects(connectPhone(h, { pairingToken: token }));
+});
+
+test("a blip of Station's own transport keeps the phone's binding and its sessions streaming", async () => {
+  const h = await harness();
+  const phone = await helloPhone(h);
+  await waitFor(() => h.sessions.s1.relay.binds === 1, "s1 bound");
+  h.network.emitTransportStatus("disconnected");
+  h.network.emitTransportStatus("connected");
+  await sleep(50);
+  assert.equal(h.sessions.s1.relay.detaches, 0, "sessions stay bound");
+  assert.equal(h.station.status().phone.connected, true);
+  await phone.channel.send(sessionFrame("s1", prompt("still here?")));
+  await waitFor(() => h.sessions.s1.relay.received.some((message) => message.msg?.text === "still here?"), "phone prompt still routed");
+});
+
+test("the phone is ready only once its snapshot was sent; the next ping resends it", async () => {
+  const h = await harness();
+  const phone = await connectPhone(h);
+  h.network.failures.station = 1;
+  await phone.channel.send(stationHello({ appVersion: "test" }));
+  await sleep(100);
+  assert.equal(phone.frames(STATION_FRAME.SNAPSHOT).length, 0);
+  assert.equal(h.sessions.s1.relay.binds, 0, "no session streams to a phone without a snapshot");
+  assert.equal(h.station.status().phone.connected, false);
+  await phone.channel.send(stationPing("p-1"));
+  await waitFor(() => phone.frames(STATION_FRAME.PONG).length && phone.frames(STATION_FRAME.SNAPSHOT).length, "pong and snapshot");
+  await waitFor(() => h.sessions.s1.relay.binds === 1, "sessions bind after the snapshot");
+});
+
+test("after a Station start, a hello waits for the previous run's sessions to redial", async () => {
+  const h = await harness({ sessions: false, previousSessionIds: ["s1", "s2"], timing: { startupHoldMs: 5_000 } });
+  const phone = await connectPhone(h);
+  await phone.channel.send(stationHello({ appVersion: "test" }));
+  await sleep(150);
+  assert.equal(phone.frames(STATION_FRAME.SNAPSHOT).length, 0, "held while sessions redial");
+  await h.addSession("s1", h.folder);
+  await sleep(50);
+  assert.equal(phone.frames(STATION_FRAME.SNAPSHOT).length, 0, "still waiting for s2");
+  await h.addSession("s2", h.folder);
+  const snapshot = await waitFor(() => phone.frames(STATION_FRAME.SNAPSHOT)[0], "snapshot once both are back", 1000);
+  assert.deepEqual(snapshot.sessions.map((session) => session.sessionId).sort(), ["s1", "s2"]);
+});
+
+test("the startup hold ends after its time limit when the previous sessions are unknown", async () => {
+  const h = await harness({ sessions: false, timing: { startupHoldMs: 300 } });
+  const phone = await connectPhone(h);
+  const sentAt = Date.now();
+  await phone.channel.send(stationHello({ appVersion: "test" }));
+  await waitFor(() => phone.frames(STATION_FRAME.SNAPSHOT).length, "snapshot", 2000);
+  assert.ok(Date.now() - sentAt >= 250);
+});
+
+test("a launch that connects while the phone is away still runs its prompt and is reported on return", async () => {
+  let token;
+  const h = await harness({
+    timing: { silenceMs: 300 },
+    launchSession: async (options) => {
+      token = options.launchToken;
+      return { ok: true, launchMarker: null };
+    },
+  });
+  const phone = await helloPhone(h);
+  await phone.channel.send(stationStart({ requestId: "r-away", folder: h.folder, prompt: "keep going" }));
+  await waitFor(() => phone.frames(STATION_FRAME.LAUNCH).some((frame) => frame.state === LAUNCH_STATE.LAUNCHING), "launching");
+  await waitFor(() => !h.station.status().phone.connected, "phone dropped after silence", 3000);
+
+  await h.addSession("started-away", h.folder, { launchToken: token });
+  await waitFor(() => h.sessions["started-away"].prompts.includes("keep going"), "prompt ran without the phone");
+  assert.ok(!phone.frames(STATION_FRAME.LAUNCH).some((frame) => frame.state === LAUNCH_STATE.CONNECTED));
+
+  const again = await helloPhone(h, { keys: phone.keys });
+  const connected = await waitFor(() => again.frames(STATION_FRAME.LAUNCH).find((frame) => frame.requestId === "r-away" && frame.state === LAUNCH_STATE.CONNECTED), "launch result resent");
+  assert.equal(connected.sessionId, "started-away");
+  const order = again.received.station.map((frame) => frame.eventSubtype);
+  assert.ok(order.indexOf(STATION_FRAME.SNAPSHOT) < order.indexOf(STATION_FRAME.LAUNCH), "after the snapshot");
 });

@@ -47,13 +47,25 @@ import { createSessionStreamStore } from "../../src/session/streamStore.mjs";
 import { createRecentTurns } from "../../src/session/recentTurns.mjs";
 
 async function attachRelay(options) {
-  return createRelay({
+  const relay = await createRelay({
     ...options,
     streamStore: options.streamStore ?? await createSessionStreamStore({ persist: false }),
   });
+  await watchInDetail(options.channel);
+  return relay;
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 15));
+
+/** The phone opens the chat: a detail watch (bindings start at "off" until the phone asks). */
+async function watchInDetail(channel) {
+  if (!channel?.emit) return;
+  channel.emit(EVENT_TYPE.CONTROL, watchRequest(`detail-${Math.random()}`, "detail", 120_000));
+  await flush();
+  for (let index = channel.sent.length - 1; index >= 0; index--) {
+    if (channel.sent[index].eventSubtype === SUBTYPE.CONTROL.WATCH_STATE) channel.sent.splice(index, 1);
+  }
+}
 
 function makeFakeChannel() {
   const handlers = new Map();
@@ -264,7 +276,7 @@ test("phone sees and changes tool approvals within the session's policy", async 
 test("attention expires after sleep, respects cooldown, and fences an older watch", () => {
   let clock = 0;
   const lease = createWatchLease({ now: () => clock });
-  assert.equal(lease.level, "detail", "older clients remain supported");
+  assert.equal(lease.level, "off", "nothing streams until the phone asks");
   lease.update({ watchId: "old", level: "detail" });
   lease.update({ watchId: "new", level: "compact" });
   assert.equal(lease.update({ watchId: "old", level: "detail" }), null);
@@ -1399,4 +1411,73 @@ test("falls back to the injected clock when ts is missing", () => {
   const buf = createRecentTurns({ now: () => clock });
   buf.recordUser("no ts", undefined, "u1");
   assert.equal(buf.snapshot()[0].ts, 4242);
+});
+
+// ---- watch levels after a rebind ---------------------------------------------------------------
+
+test("a freshly bound relay streams nothing and keeps approvals at the laptop until the phone watches", async () => {
+  const channel = makeFakeChannel();
+  const session = makeFakeSession();
+  const relay = await createRelay({ session, channel, heartbeatMs: 10_000_000, streamStore: await createSessionStreamStore({ persist: false }) });
+  try {
+    await flush();
+    assert.ok(channel.sent.some((message) => message.eventSubtype === SUBTYPE.CONTROL.CHANNEL_UP), "the binding is announced");
+    session.emitEvent({ type: "assistant.message", id: "a1", data: { content: "not yet" } });
+    await flush();
+    assert.equal(channel.sent.filter((message) => message.eventType === EVENT_TYPE.STREAM).length, 0);
+    assert.equal((await relay.onPermissionRequest({ kind: "shell" })).kind, "user-not-available");
+
+    // A dismissed session stays quiet after a reconnect, too: rebinding resets to "off".
+    await watchInDetail(channel);
+    const fresh = makeFakeChannel();
+    await relay.rebind(fresh);
+    session.emitEvent({ type: "assistant.message", id: "a2", data: { content: "still quiet" } });
+    await flush();
+    assert.equal(fresh.sent.filter((message) => message.eventType === EVENT_TYPE.STREAM).length, 0);
+
+    await watchInDetail(fresh);
+    session.emitEvent({ type: "assistant.message", id: "a3", data: { content: "now visible" } });
+    await flush();
+    assert.ok(fresh.sent.some((message) => message.msg?.content === "now visible"));
+  } finally {
+    await relay.stop("test", { announce: false });
+  }
+});
+
+test("compact watches get one session_status per summary change and no heartbeats", async () => {
+  const channel = makeFakeChannel();
+  const session = makeFakeSession();
+  const relay = await createRelay({ session, channel, heartbeatMs: 20, streamStore: await createSessionStreamStore({ persist: false }) });
+  try {
+    channel.emit(EVENT_TYPE.CONTROL, watchRequest("list", "compact", 60_000, { epoch: null, cursor: 0 }));
+    await flush();
+    const statuses = () => channel.sent.filter((message) => message.eventSubtype === SUBTYPE.CONTROL.SESSION_STATUS);
+    assert.equal(statuses().length, 1, "the list starts from the current summary");
+    session.emitEvent({ type: "assistant.message_start", data: {} });
+    for (let index = 0; index < 5; index++) {
+      session.emitEvent({ type: "tool.execution_start", data: { toolCallId: `t${index}`, toolName: "view", arguments: {} } });
+      session.emitEvent({ type: "tool.execution_complete", data: { toolCallId: `t${index}`, toolName: "view", success: true } });
+    }
+    await flush();
+    assert.deepEqual(statuses().map((message) => message.msg.busy), [null, true], "busy flips once; tool cards change nothing");
+    session.emitEvent({ type: "assistant.message", id: "done", data: { content: "Finished" } });
+    session.emitEvent({ type: "assistant.idle", data: {} });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.deepEqual(statuses().slice(2).map((message) => [message.msg.busy, message.msg.unseenReplies]), [[true, 1], [false, 1]]);
+    assert.equal(channel.sent.filter((message) => message.eventSubtype === SUBTYPE.CONTROL.HEARTBEAT).length, 0);
+  } finally {
+    await relay.stop("test", { announce: false });
+  }
+});
+
+test("compact watches last at least six minutes; detail watches at most two", () => {
+  let clock = 0;
+  const lease = createWatchLease({ now: () => clock });
+  assert.equal(lease.update({ watchId: "list", level: "compact", leaseMs: 60_000 }).leaseMs, 6 * 60_000);
+  assert.equal(lease.update({ watchId: "list", level: "compact" }).leaseMs, 6 * 60_000);
+  assert.equal(lease.update({ watchId: "list", level: "compact", leaseMs: 60 * 60_000 }).leaseMs, 15 * 60_000);
+  clock += 6 * 60_000 - 1;
+  assert.equal(lease.level, "compact");
+  assert.equal(lease.update({ watchId: "chat", level: "detail", leaseMs: 10 * 60_000 }).leaseMs, 120_000);
+  assert.equal(lease.update({ watchId: "chat", level: "detail" }).leaseMs, 60_000);
 });

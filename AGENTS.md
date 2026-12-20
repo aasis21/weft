@@ -13,8 +13,9 @@ purpose-built views for devices, projects, sessions, approvals, chat, and system
 The repository is a Node.js monorepo:
 
 - `shared/` defines the encrypted channel and protocol messages used by both endpoints.
-- `extension/` contains the CLI/app session extension, standalone `weft` Device Station,
-  relay integration, Windows telemetry, and command-line tooling.
+- `extension/` contains the Copilot session extension (`src/session/`), the `weft` CLI and
+  Station (`src/station/`: lifecycle, transport hosting, local pipe, phone access policy),
+  Windows telemetry, and command-line tooling.
 - `mobile/` contains the React/Vite/Capacitor phone application and hosted PWA.
 - `docs/` contains setup, architecture, pairing, hosting, release, and support guidance.
 - `openspec/` records planned protocol or product changes.
@@ -22,15 +23,16 @@ The repository is a Node.js monorepo:
 The real-time path is:
 
 ```text
-Copilot CLI / local Copilot app session / Device Station
-  -> encrypted SecureChannel messages
-  -> Supabase Realtime or Microsoft Dev Tunnel relay
+Copilot CLI / local Copilot app session
+  -> local pipe to Station (authenticated by ~/.weft/station.secret)
+  -> Station: phone access policy, one encrypted SecureChannel per laptop
+  -> Supabase Realtime or Microsoft Dev Tunnel relay (hosted by Station)
   -> phone runtime and Redux state
   -> React mobile UI
 ```
 
-Relays transport ciphertext. Pairing establishes the keys used for end-to-end
-AES-256-GCM encryption.
+Relays transport ciphertext. Pairing with Station establishes the keys used for end-to-end
+AES-256-GCM encryption. Design record: `docs/design/0.3.0-hld.md` and `0.3.0-lld.md`.
 
 ## Development rules
 
@@ -113,9 +115,11 @@ weft update --check
 weft update
 ```
 
-Restart Device Station and restart or reload the Copilot session afterward. A fresh installation and QR re-pairing
-are not required: the updater preserves transport configuration, registered projects,
-logs, and persistent pairing material under `~/.weft/`.
+`weft update` restarts a running Station on the new version and asks open Copilot sessions
+to reload Weft once idle; restart any session that does not. A fresh installation and QR
+re-pairing are not required (except once when upgrading from 0.2.x to 0.3.0): the updater
+preserves transport configuration, the phone access policy, logs, and persistent pairing
+material under `~/.weft/`.
 
 The hosted PWA updates through the browser. Close and reopen the installed PWA after a
 release if it is still running the previous build.
@@ -126,6 +130,7 @@ release if it is still running the previous build.
 - `CONTRIBUTING.md` - contributor workflow
 - `docs/setup.md` - local development
 - `README.md` and `docs/hosting.md` - system and relay architecture
+- `docs/resilience-design.md` - how Station stays running and reconnects; status names
 - `docs/pairing.md` - trust and cryptographic pairing
 - `docs/releases.md` - supported release and update process
 - `SECURITY.md` and `PRIVACY.md` - security and data-handling requirements

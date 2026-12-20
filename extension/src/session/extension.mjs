@@ -194,6 +194,8 @@ export async function startWeftSession({
     log,
     pipeOptions,
     onReload: (options) => { void reload(options); },
+    // Runs even with no phone connected, e.g. the first prompt of a session started from the phone.
+    onPrompt: (text) => { void relay?.submitPrompt(text); },
   });
   relay = await attach({
     session,

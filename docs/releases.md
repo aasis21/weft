@@ -46,10 +46,13 @@ The updater reads the mandatory bundle set from the published release manifest, 
 stages and validates every bundle and the usage skill against their SHA-256 checksums
 before replacing them in one transaction. This also repairs a same-version installation
 when an older updater omitted a newly introduced bundle or a required file is missing or
-corrupt. It does not remove or overwrite `~/.weft/` configuration, registered projects,
-logs, or persistent pairing material.
-Restart Device Station and restart CLI sessions or reload extensions in the Copilot app
-after updating; running processes do not switch to the downloaded code automatically.
+corrupt. It does not remove or overwrite `~/.weft/` configuration, the phone access policy,
+logs, or persistent pairing material. When Station is running an older version, `weft update`
+restarts it on the new one, and open Copilot sessions connected to Station reload Weft once
+idle. Restart any session that does not (for example one still on 0.2.x).
+
+Updating from 0.2.x to 0.3.0 needs one new pairing: 0.3.0 is not compatible with 0.2.x on
+either end. Update the phone too, then scan Station's QR again.
 
 An ordinary update does not require fresh pairing. Do not use `weft clean-install`
 to update: that command deletes configuration and pairing data as well as code.

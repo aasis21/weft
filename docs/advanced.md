@@ -8,63 +8,69 @@ The default onboarding path is intentionally short:
 
 1. Install Weft on the laptop.
 2. Run `weft` to open the laptop Control Center.
-3. Review Setup, start Station explicitly from Control, and scan its QR with the phone app.
+3. Choose **Start Station** on **Overview**, then scan the QR on **Pairing** with the phone.
 
-`weft ui` remains an equivalent app-window entry point. Use `weft ui --browser`
-to open an ordinary browser tab. For terminal-only operation, use
-`weft start` directly; `weft help` prints help without opening the dashboard.
-The Control Center does not automatically start Station or activate sessions.
+`weft ui` is the same entry point. Use `weft ui --browser` to open an ordinary browser
+tab. For terminal-only operation, run `weft start` and `weft pair`; `weft help` prints
+help without opening the dashboard. Opening Control Center does not start Station.
 
-The options below are for narrower session mirroring, alternate transports, pairing
-lifetime, and multi-project setup.
+After the first `weft start`, Station starts by itself when you sign in to Windows (and,
+best effort, macOS). You pair once; you do not run `weft start` as a routine step.
 
-## Mirror only the current session with `/weft`
+## Choose what the phone sees
 
-Run `/weft` inside an active Copilot CLI session to pair the phone directly to that
-session. This pairing uses a fresh channel and key and ends with the session. Use
-`/weft supabase` or `/weft devtunnel` only when you need a per-session transport override.
+Every Copilot session on the laptop, CLI or local Copilot app, connects to Station on its
+own. The **phone access policy** decides which of them the phone sees and what it may do.
+It is stored as `phoneAccess` in `~/.weft/weft.config.json`, enforced on the laptop, and
+edited in Control Center → **Phone access**:
 
-For normal use, prefer `weft start`: one Device Station can reconnect a phone and launch
-or resume sessions across registered projects. These are separate connection scopes:
-the device log shows Device Station traffic, while each session has its own log.
-See [diagnostic scope and retention](https://aasis21.github.io/weft/#diagnostics).
+- **Folders.** A session working inside a listed folder is shown on the phone. Per folder,
+  **Start** lets the phone start new Copilot sessions there and **Files** lets it browse
+  files there. Sessions outside every folder are hidden.
+- **Individual sessions.** **Shown** sessions appear even outside your folders; **Hidden**
+  ones never appear.
+- **Phone controls.** Whether the phone may open a terminal, and the approvals used for
+  sessions started from the phone (**Allow all**, which uses your Copilot settings, or
+  **Ask as usual**).
+- **Never share these files.** Exclude patterns, relative to each shared folder.
+
+Station applies a saved change immediately and sends the phone a fresh session list.
+Hiding a session never stops Copilot.
+
+Inside a Copilot session:
+
+| Command | Effect |
+| --- | --- |
+| `/weft` or `/weft show` | Show this session on the phone (adds it to **Shown**). |
+| `/weft hide` | Hide this session from the phone (adds it to **Hidden**). |
+| `/weft status` | Whether Station is running, the phone is connected, and this session is visible. |
+
+`/weft` no longer shows a QR or pairs a single session; pair once with Station instead.
+These commands need Station running; otherwise they say so and change nothing.
+
+Upgrading from 0.2 migrates the old settings once: registered projects
+(`projects.json`) become folders with Start, file-sharing roots become folders with
+Files, `files.exclude` becomes the exclude list, and the terminal and launch-permission
+settings carry over.
 
 ## Use Weft in the GitHub Copilot app
 
-Local Copilot app sessions use the same Weft extension and encrypted connection as CLI
-sessions. Run **`/weft`** or ask Copilot to **open Weft pairing**: both open a side-panel
-canvas with a graphical QR, a copy-code fallback, and live connection status. The canvas
-is loaded only when requested. Closing it does not disconnect the phone; reopening it
-does not replace an already-connected phone. **New pairing code** requires confirmation
-before replacing that connection.
+Local Copilot app sessions load the same Weft extension and connect to Station like CLI
+sessions. They appear on the phone when the policy shows them. There is no pairing canvas
+or per-session QR any more. Resuming a saved session from the phone starts it in Copilot
+CLI. Cloud and remote-host app sessions are not on this laptop and do not appear.
 
-CLI users can continue to use `/weft`. Hosts without canvas support fall back to the
-terminal QR. Repeated `/weft` focuses an existing Weft panel, including one opened
-manually. On app versions that do not dispatch extension slash commands, ask Copilot
-to open Weft pairing instead.
-The panel identifies the current session, workspace, branch, selected model,
-interaction mode, activity, laptop, and connected phone. Live metadata refreshes
-while it is open; unavailable fields are marked explicitly rather than guessed.
-These details are displayed only in the local panel, not added to relay diagnostics.
-The panel tab is **Weft | Phone companion**, with a single introductory line:
-**Weft lets you follow and control your Copilot session from your phone.**
-The conversation name is shown as Session in the details, not used as the
-product title. Session ID and Started remain directly visible.
-Session details use compact label/value rows, with two columns where there is room
-and a single column on narrow panels. Long paths and IDs wrap without hiding fields.
-For Dev Tunnel, start the shared relay with `weft devtunnel start` first; the panel
-reports setup errors and lets you retry with a different per-session transport without
-changing the saved laptop configuration.
+## Folders: Start and Files
 
-With Device Station running, the phone's **Resume** screen also lists local app
-sessions. It refreshes when the device reconnects, when Resume is reopened, and when
-the phone app returns to the foreground. A verified running session offers **Connect**,
-which activates the existing runtime; stopped or older sessions retain **Resume**.
-Select the correct device and folder, or use **All folders** and **Refresh** if needed.
-This does not add support for discovering cloud or remote-host app sessions on the
-local laptop.
+A folder is an existing directory on the laptop, not a copy uploaded to the phone. The
+CLI still calls folders with **Start** "projects":
 
-## Register and maintain projects
+- `weft add-project <name> <path> [--default]` adds the folder with Start on (or renames
+  and updates an existing entry), quoting paths with spaces.
+- `weft list-projects` shows folders with Start; `weft set-default <name>` picks the
+  default for the phone's start picker.
+- `weft remove-project <name>` removes the folder entry from phone access, including its
+  Files setting. It does not touch the files.
 
 The session menu's **Files** has two independent trees. **Current folder** expands
 the session workspace one level at a time, fetching names only. **Agent-touched files**
@@ -79,9 +85,11 @@ version; loaded content remains visible offline, but fetching more requires reco
 Changes compares session-touched workspace files against a pinned HEAD commit;
 untracked files appear as New. No staging, reverting, or file editing is provided.
 
-Workspace reads use Weft's explicit sharing roots and exclusions, Copilot's native
-approval pipeline, and allowed-directory permissions. Older hosts without directory
-permission/approval support do not advertise the feature. The experimental
+A shown session's own folder is browsable from the phone, unless it is a drive root or
+your home folder, or an exclude pattern matches. Folders with **Files** on are browsable
+from any shown session. Everything else stays private. Workspace reads also go through
+Copilot's native approval pipeline and allowed-directory permissions. Older hosts without
+directory permission/approval support do not advertise the feature. The experimental
 `contentExclusion.checkPaths` API is not required or called. A prior read/write is
 not permanent permission. Denied names and contents
 are not sent. Each text file is capped at 2 MiB or
@@ -96,86 +104,47 @@ have previews, not Git diffs. Lists are capped at 4,000 files, and Git checks on
 policy-approved touched workspace paths. Workspace previews need not have been
 touched; outside-workspace previews always require an exact session record.
 
-File sharing defaults to off. Merge this section into the existing central
-`~/.weft/weft.config.json`; keep its transport, pairing, terminal, and other fields:
-
-```json
-{
-  "files": {
-    "enabled": true,
-    "roots": [
-      { "name": "Project", "path": "C:\\Work\\project" },
-      { "name": "Reports", "path": "C:\\Work\\reports" }
-    ],
-    "exclude": ["**/secrets/**", "**/*.pem"]
-  }
-}
-```
-
-Roots must be narrow, absolute, canonical local directories, not a drive or home
-directory. An exact Git repository root automatically covers its registered
-worktrees after verifying their common repository identity; subfolder grants do
-not expand to the whole repository. New and removed worktrees take effect on the
-next request. Worktree grants are derived, never duplicated into the config.
-Broken or mismatched worktree registrations do not block explicit roots or healthy
-worktrees. They receive no inherited grant; local extension diagnostics record
-only the issue count, without sending worktree paths or warnings to phone chat.
-Exclude patterns are root-relative in every checkout and support `/`, `*`, `?`,
-and whole-segment `**`; exclusions always win, including across overlapping roots.
-Read-only access, protected-file blocking, and symlink-escape prevention are fixed
-rules, not configuration switches. Invalid settings fail explicitly. Settings are
-preserved during updates and reread for new requests, including preview pages.
-These sharing grants supplement Copilot's directory permissions and native
-approvals. Repository/organization content-exclusion rules are not automatically
-imported; reflect applicable sharing restrictions in `files.exclude` and grant
-only roots you are authorized to share.
-Disabled sharing or a working folder not allowed by the policy quietly hides the
-file controls; it does not add chat warnings. Invalid configuration and unexpected
-host failures remain explicit, as do errors after a user requests a file.
-
-A project is a named existing directory on the laptop, not a copy uploaded to the phone.
-The device dashboard groups these registrations under **Copilot workspaces**; the CLI
-continues to use `project` in its commands.
-Use `weft add-project <name> <path> --default` to register it, quoting paths with spaces.
-Run the same command with the same name to replace a moved folder's registration.
-
-`weft list-projects` shows the saved choices; `weft set-default <name>` changes the
-default. `weft remove-project <name>` removes only the registration, not its files.
-In the device menu, **Refresh projects** reloads choices on the phone.
-
-Registration is a launch convenience, not a security sandbox. See the
-[project walkthrough](https://aasis21.github.io/weft/#projects) for platform-specific
-examples.
+Shared folders must be narrow, absolute, canonical local directories; Files cannot be
+turned on for a drive root or the home folder. An exact Git repository root automatically
+covers its registered worktrees after verifying their common repository identity;
+subfolder grants do not expand to the whole repository. New and removed worktrees take
+effect on the next request. Broken or mismatched worktree registrations do not block
+other folders; they receive no grant, and local diagnostics record only the issue count.
+Exclude patterns are root-relative in every checkout and support `/`, `*`, `?`, and
+whole-segment `**`; exclusions always win, including across overlapping folders.
+Read-only access, protected-file blocking, and symlink-escape prevention are fixed rules.
+Invalid settings fail explicitly. A policy change made while a view is open makes the next
+request fail with "Phone access settings changed"; retry to use the new policy.
+These grants supplement Copilot's directory permissions and native approvals.
+Repository/organization content-exclusion rules are not automatically imported; add
+applicable restrictions to the exclude list and share only folders you are authorized
+to share.
 
 ## Open a shared terminal
 
-Run `weft start` on a supported Windows laptop. Terminal access is enabled by default;
-set `terminal.enabled` to `false` in `~/.weft/weft.config.json` and restart Station to
-disable it. **Open terminal** on the device page creates
-or reconnects to one shell, also displayed in a visible laptop attach window.
-Leaving the phone page keeps it running; confirmed Close terminal ends it.
+On a supported Windows laptop, **Open terminal** on the device page creates or reconnects
+to one shell, also displayed in a visible laptop attach window. Terminal access is on by
+default; turn off **Allow the phone to open a terminal** under Phone access (or set
+`phoneAccess.terminal` to `false`) and Station stops offering it at once. Leaving the
+phone page keeps the shell running; confirmed Close terminal ends it.
 This is direct access under your local account, not a Copilot tool approval or a
 workspace sandbox. See the [terminal guide](terminal.md) for controls, lifecycle,
 privacy, and troubleshooting.
 
-## Pairing lifetime
+## Pairing
 
-Pairing modes apply to `weft start`; `/weft` is always per-session.
+Station keeps its pairing identity and one trusted phone key in
+`~/.weft/pairing-identity.json`, so the paired phone reconnects after restarts without a
+new scan.
 
-| Mode | Behavior | Command |
-|---|---|---|
-| Persistent (default) | Reuse the Device Station identity so an already-paired phone reconnects after restart. | `weft set-pairing persistent` |
-| Ephemeral | Create a fresh channel and key on every start; scan again each time. | `weft set-pairing ephemeral` |
+For a different phone, a new browser profile, or cleared phone storage, run
+`weft start --new-device` (or **Replace paired phone** in Control Center). It replaces the
+trusted phone and shows a fresh QR; the old phone can no longer reconnect. It does not
+recover phone-local transcripts.
 
-For a different phone, a new browser profile, or cleared phone storage, stop the
-running station and use `weft start --new-device`. It replaces the previously trusted
-phone identity and starts with a fresh QR; the old phone pairing can no longer reconnect.
-It does not recover phone-local transcripts.
-
-Run `weft rotate-pairing` to invalidate a persistent identity after a phone or QR may
-have been exposed, then start the station again. Stop the old station first so it
-cannot continue using its in-memory identity. `weft start --new-device` combines
-rotation and startup.
+`weft rotate-pairing` replaces the stored identity without restarting Station; restart
+Station afterwards so it stops using the old identity in memory. `weft start --new-device`
+does both. See [pairing](pairing.md).
 
 ## Transports
 
@@ -186,42 +155,45 @@ as timing, sizes, IP addresses, and channel identifiers.
 | Transport | When to use it | Command |
 |---|---|---|
 | Configured Supabase relay (hosted by default) | Fastest setup; use the URL/key already saved by the installer. | `weft set-transport supabase` |
-| Visual Studio Dev Tunnel | You want to operate the relay under your own account. | `weft set-transport devtunnel` |
+| Microsoft Dev Tunnel | You want the relay under your own Microsoft or GitHub account. | `weft set-transport devtunnel` |
 
-With the dev-tunnel transport, `weft start` can provision and manage the relay for its own
-lifetime. To keep a shared relay running across station restarts, or to use `/weft`, run
-`weft devtunnel start` in a separate terminal.
+With Dev Tunnel, Station hosts the relay and the tunnel itself and repairs them on its own;
+there is no separate relay command. `weft signin` renews the Dev Tunnels sign-in when
+Station reports **Sign-in required**.
 
+`weft set-transport` restarts a running Station. Pair the phone again afterwards so it
+uses the new connection (`weft start --new-device` when a phone is already paired).
+Changing the transport choice does not overwrite saved Supabase connection details.
 For a self-hosted Supabase project, RLS, and operator guidance, see
 [`hosting.md`](hosting.md).
-Changing the transport choice does not overwrite saved Supabase connection details.
-Restart the station and scan its new QR when changing relay settings so the phone
-uses the intended connection.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `weft start` | Start the Device Station and print a pairing QR. |
-| `weft start --new-device` | Replace the previously trusted phone identity and start with a fresh QR. |
-| `weft start --help` | Show station options without starting it. |
-| `weft add-project <name> <path> [--default]` | Register a project directory. |
-| `weft remove-project <name>` | Remove a registered project. |
-| `weft list-projects` | List projects and the default. |
-| `weft set-default <name>` | Select the project used by a bare launch. |
-| `weft set-name <name>` | Set this laptop's display name. |
-| `weft show-name` | Show the effective device name and source. |
-| `weft set-permission <default\|allow-all>` | Choose the permission mode initially selected for phone-launched Start/Resume. |
-| `weft show-permission` | Show this laptop's configured launch permission default. |
-| `weft show-transport` | Show the effective transport and source. |
-| `weft set-transport <supabase\|devtunnel>` | Select the transport for subsequent starts. |
-| `weft set-transport clear` | Remove the explicit transport selection. |
-| `weft set-pairing <persistent\|ephemeral>` | Choose the Device Station pairing lifetime. |
-| `weft rotate-pairing` | Replace a persistent pairing identity and invalidate the old QR. |
-| `weft update --check` | Check for a newer hosted release or missing/corrupt mandatory files. |
+| `weft` / `weft ui [--browser]` | Open Control Center (app window, or a browser tab). |
+| `weft ui status` / `weft ui stop` / `weft ui shortcut` | Check or stop the Control Center host; add a desktop shortcut (Windows). |
+| `weft start` | Install Station as a per-user service that starts at sign-in, start it now, and print a pairing QR if no phone is paired. Replaces a Station from another version and removes the 0.2 relay task. |
+| `weft start --no-autostart` | The same, without the sign-in trigger. |
+| `weft start --new-device` | Replace the trusted phone and show a fresh QR (`--rotate-pairing` is an alias). |
+| `weft start --foreground` | Run Station in this terminal (diagnostics; Ctrl+C stops it). |
+| `weft stop` | Stop Station; it stays stopped, also across sign-in, until `weft start`. |
+| `weft status` | Station status, transport, sessions, phone, lease, autostart and restarts. |
+| `weft pair` | Show Station's pairing QR while no phone is paired. |
+| `weft signin [--github] [--device-code]` | Sign in to Dev Tunnels and let Station reconnect. |
+| `weft doctor` | Check Copilot, extension loading, Station autostart and the Dev Tunnels sign-in. |
+| `weft add-project <name> <path> [--default]` | Add a folder with Start to phone access. |
+| `weft remove-project <name>` | Remove a folder from phone access. |
+| `weft list-projects` | List folders with Start and the default. |
+| `weft set-default <name>` | Choose the default folder for starting sessions from the phone. |
+| `weft set-name <name>` / `weft show-name` | Set or show this laptop's display name. |
+| `weft set-permission <default\|allow-all>` / `weft show-permission` | Approvals for sessions started from the phone. |
+| `weft set-transport <supabase\|devtunnel\|clear>` / `weft show-transport` | Select or show the transport. |
+| `weft set-logging <on\|off>` / `weft show-logging` / `weft logs` | Local diagnostics. |
+| `weft rotate-pairing` | Replace the stored pairing identity without restarting Station. |
+| `weft update [--check]` | Check for, or install, the current hosted release without deleting local data. |
 | `weft version` | Show the installed version. |
-| `weft update` | Verify and install the current hosted release without deleting local data. |
-| `weft install [--from <dir>] [--skill <file>]` | Install local code bundles, optionally with a specified source and skill. |
-| `weft clean-install [--yes]` | **Destructive:** delete installed code and `~/.weft/` data, then reinstall. `--yes` skips confirmation. Prefer update or pairing recovery. |
-| `weft devtunnel <start\|status\|stop>` | Operate the shared dev-tunnel relay. |
+| `weft install [--from <dir>] [--skill <file>]` | Install code bundles from the release or a local build. |
+| `weft clean-install [--yes]` | **Destructive:** delete installed code and `~/.weft/`, then reinstall. Prefer update or pairing recovery. |
+| `weft terminal attach` | Internal: the laptop window of the shared terminal, opened by Station. |
 | `weft help` | Show CLI usage. |

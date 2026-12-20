@@ -10,50 +10,48 @@ Confidentiality and integrity live on the paired endpoints.
 
 | Component | Trusted with plaintext? | Notes |
 |---|---|---|
-| Extension (laptop) | yes, when active | a dormant extension has no pairing key or remote connection; activation loads the runtime that holds the session key |
-| Device Station | yes for machine lifecycle and its own device channel | required for phone automation, but not in the active phone-to-session traffic path |
+| Session extension (laptop) | yes | runs inside each Copilot process; talks only to Station over the local pipe, never to the network |
+| Station (laptop) | yes | the one process holding the phone channel key; routes session traffic and enforces the phone access policy |
 | Mobile app (phone) | yes | holds the other ECDH private key |
-| Supabase Realtime | **no** | sees only `{ iv, ciphertext, ts }` envelopes + a channel name |
-| Network / ISP | **no** | TLS to Supabase + E2E payload encryption |
+| Supabase Realtime / Dev Tunnel relay | **no** | sees only `{ iv, ciphertext, ts }` envelopes + a channel name |
+| Network / ISP | **no** | TLS to the relay + E2E payload encryption |
 
-## Dormant activation and local control
+## Station, sessions and the local pipe
 
-A dormant extension publishes one bounded live record
-(`~/.weft/sessions-live/<runtimeId>.json`) and listens on one user-local control pipe. It
-performs no transport lookup, remote network access, pairing cryptography, QR generation,
-logging, diagnostics, polling, heartbeat, retry timer, or other timer.
+Station is the only Weft process with a network connection. Each Copilot session dials it
+over a local named pipe (Windows `\\.\pipe\weft-station-<hash of user and Weft home>`) or
+Unix-domain socket (`~/.weft/station.sock`, mode 0600). The first frame must be a
+`hello` (session) or `control` (CLI, Control Center) frame carrying the secret from
+`~/.weft/station.secret`: 32 random bytes that Station creates and restricts to the current
+user (`icacls` with inheritance removed on Windows, mode 0600 elsewhere). The secret is
+compared in constant time; a wrong or missing secret, invalid JSON, a frame over 1 MiB or no
+hello within 5 seconds closes the connection. Any process running as your user can read the
+secret, so the pipe protects against other users and the network, not against your own
+account.
 
-**Ownership.** Each file has exactly one writer: a session writes only its own live record and
-capability file; Station writes only open requests (`~/.weft/requests/`) and keeps its
-observations in memory. Station never rewrites a session's record. It deletes a record only after
-proving the owning process is gone (pid and operating-system start time); a record whose process
-cannot be verified is kept and its saved session is treated as `owner-unknown`, so Weft never
-launches a second writer next to a process it cannot rule out. Records and stores left by Weft
-versions before 0.2.75 are deleted only when their processes are dead; while an old-version process
-lives, its saved session stays `owner-unknown`.
+A connected pipe is Station's proof that a session is alive. There are no live records,
+process-identity checks, per-session keys or takeover flows any more. When two processes
+register the same session id, only the newest receives phone traffic.
 
-The record supports discovery and crash recovery. A separate 0600 capability file and the Windows
-named pipe or Unix-domain socket authorize the live `probe`, `activate`, `resetLink`,
-`replaceController`, `quiesce`, `traffic` and `reloadExtension` commands. Each request must carry
-the private capability plus the session, runtime and generation identities in its first frame;
-Station closes each temporary connection after the command. `resetLink` is fenced by the expected
-link generation and `replaceController` by the expected controller revision, so a stale command
-cannot act on a newer link or phone.
+**Phone access policy.** `phoneAccess` in `~/.weft/weft.config.json` decides what the
+phone may see and do. Station filters the session list, saved-session list and folders it
+sends, routes phone messages only to sessions the policy shows, and refuses Start outside
+folders with Start, Resume of hidden sessions and terminal requests when the terminal is
+off, answering `denied`. File requests are checked in the session process against the same
+policy (shared folders plus the shown session's own folder, minus exclusions). The phone
+cannot change the policy; `/weft show|hide` and Control Center can.
 
-After pairing, prompts, events, approvals, streaming, and terminal traffic bypass
-Station and the control pipe and travel directly between the phone and active
-session over the encrypted relay.
-
-**Retention.** Finished open requests, including the private identity file of a session Station
-launched, are deleted three days after they finish unless a live session record still references
-the request. Unfinished requests are never pruned; they are reconciled when Station starts.
+**Launch tokens.** Start and Resume from the phone pass a random one-time token to the new
+Copilot process in `WEFT_LAUNCH_TOKEN`; it expires after 2 minutes, binds exactly one
+session, and the session removes it from its environment so child processes do not
+inherit it.
 
 ## Cryptography
 
 - **Key agreement:** ECDH on **P-256** (universal Web Crypto support in Node 20 and
-  browsers/WebViews). `/weft` generates a fresh keypair per session. The standalone
-  Device Station persists its pairing identity by default so paired phones reconnect;
-  `weft set-pairing ephemeral` restores a fresh identity on every station start.
+  browsers/WebViews). Station persists one pairing identity (`~/.weft/pairing-identity.json`,
+  user-only) and the one trusted phone public key, so the paired phone reconnects without a
+  new scan; `weft start --new-device` replaces both.
 - **Key derivation:** ECDH shared secret → **HKDF-SHA256** (salt `"weft-v1"`, info
   `"weft-session-key"` plus the fresh phone nonce and laptop challenge) → a 256-bit AES key.
   Reconnecting peers therefore derive a new session key even when they reuse persistent
@@ -95,12 +93,12 @@ channel identifiers, timing, and traffic sizes) remain visible.
 | Message tampering / replay | GCM authentication plus encrypted stream ids and monotonic sequence numbers reject modified, duplicate, stale-stream, and non-monotonic envelopes | a relay can still delay or drop traffic |
 | **QR shoulder-surf / screenshot** | QR bearer grant expires after 10 minutes and is invalid after its first successful claim | someone who copies a fresh QR can still race the intended phone during that window |
 | **Pairing race / impersonation** | the grant is proved inside ECDH-encrypted data and atomically binds to the first valid phone key; every connection requires a fresh laptop challenge and encrypted private-key proof | first valid claimant wins, so protect the QR until pairing completes |
-| **Stale live record or PID reuse** | Station verifies PID and operating-system process start time for every live record, authenticates each command with the private capability plus session, runtime and generation identities, and fences repairs and takeovers by link generation and controller revision | uncertain ownership fails closed (`owner-unknown`) and may require closing the stale terminal manually |
-| **Controller takeover** | a different phone receives a challenge and requires explicit confirmation; a responsive runtime immediately revokes the prior controller and rotates pairing without restarting Copilot | the previous phone is disconnected immediately after confirmation |
+| **Forged local session or tool** | every pipe connection must present the user-only Station secret in its first frame; the pipe is local only | any process running as the same user can read the secret |
+| **Phone reaches beyond what you share** | the phone access policy is enforced on the laptop: hidden sessions and unshared folders are never sent, and Start, Resume, file and terminal requests outside it are refused with `denied` | a shown session's own folder is browsable unless excluded |
 | Approval prompt hangs the agent | prompt remains pending until the user responds or the relay/session stops | an unattended prompt can block the session indefinitely |
-| Lost/stolen phone | `/weft` keys die with the session; Device Station identities can be invalidated with `weft rotate-pairing` | a phone paired to a persistent Device Station can reconnect until its identity is rotated |
+| Lost/stolen phone | run `weft start --new-device` to replace the trusted phone key | the paired phone can reconnect until its key is replaced |
 | Clipboard exposes copied secrets | clipboard reads and writes require explicit user action, accept bounded plain text only, stay inside the encrypted channel, and are excluded from persistence and diagnostic logs | a trusted paired phone can read text currently placed on the laptop clipboard when the user explicitly requests it |
-| Keep Awake remains active unexpectedly | one station-owned lease is duration-capped, visibly expiring, explicitly stoppable, and cleared on expiry or Device Station shutdown without changing persistent OS power settings; the macOS inhibitor also has a native timeout and watches the Station PID | the laptop intentionally remains awake until the active lease ends |
+| Keep Awake remains active unexpectedly | one station-owned lease is duration-capped, visibly expiring, explicitly stoppable, and cleared on expiry or Station shutdown without changing persistent OS power settings; the macOS inhibitor also has a native timeout and watches the Station PID | the laptop intentionally remains awake until the active lease ends |
 
 ### The QR is a bearer credential
 
@@ -111,18 +109,19 @@ encrypted to the laptop's ECDH key, but anyone who copies a still-valid QR can a
 to claim it first.
 
 Treat the QR like a glance-only password: don't screenshot or share it. An unclaimed QR
-expires after 10 minutes. Stop the station and run `weft rotate-pairing` if a persistent
-Device Station QR or paired phone may have been exposed, then start and pair again.
-`weft start --new-device` combines rotation and startup. Stop the old station first:
-replacing the stored identity does not remove one already held in memory by a running
-process. End an old per-session connection before establishing a new `/weft` identity.
+expires after 10 minutes, and Station replaces it while no phone is paired. Once a phone
+has claimed it, Station shows no QR until you replace the phone. If the QR or the paired
+phone may have been exposed, run `weft start --new-device` (or **Replace paired phone** in
+Control Center): Station stops, gets a new identity, starts and shows a fresh QR.
+`weft rotate-pairing` alone replaces the stored identity but not the one a running Station
+holds in memory; restart Station after it.
 
 ## Remote shell access
 
 Terminal access is enabled by default and allows the paired phone to control one
 Station-owned shell on a supported Windows laptop. This is broader than relaying Copilot
 prompts and approvals: shell commands run directly with the local user's permissions.
-A registered workspace sets the initial directory and is not a sandbox.
+The default Start folder sets the initial directory and is not a sandbox.
 
 The visible laptop frontend attaches through authenticated local IPC. Terminal
 messages use the existing encrypted device channel, a terminal-generation identity,
@@ -132,27 +131,24 @@ does not authorize retransmission of commands whose delivery is uncertain.
 Terminal input, output, and screen snapshots bypass diagnostic logs and phone
 transcript persistence. In-memory buffers are bounded. Shell history, invoked
 programs, and operating-system monitoring can still record commands or output
-independently of Weft. To revoke remote shell access, set `terminal.enabled` to
-`false` in `~/.weft/weft.config.json` and restart Station; rotate pairing as well if
-the phone is no longer trusted. Unreadable or invalid configuration stops startup
-rather than silently bypassing an opt-out.
+independently of Weft. To revoke remote shell access, turn off **Allow the phone to open a
+terminal** under Control Center → Phone access (or set `phoneAccess.terminal` to `false`);
+Station refuses new terminal requests immediately. Replace the phone as well if it is no
+longer trusted. A `weft.config.json` that cannot be read or parsed stops Station from
+starting rather than silently bypassing an opt-out.
 
 ## What is stored where
 
 | Location | Stored data |
 |---|---|
 | Phone / installed PWA | Session metadata, cached transcripts and diagnostic event logs, preferences, device records, and local pairing private keys. Diagnostic payloads can include device health snapshots. Clipboard contents and Keep Awake operation state are runtime-only and are not persisted. Pairing storage uses Capacitor Preferences on native and browser storage in the PWA. |
-| Laptop | Installed code under `~/.copilot/extensions/weft/`; configuration, registered projects, logs, persistent Device Station pairing identity, live session records and their capabilities (`sessions-live/`), and open requests with the private identity of each session Station launched (`requests/`) under `~/.weft/`. A per-session `/weft` identity is ephemeral. A live record is removed by its session on exit, or by Station once the process is proven gone. Finished open requests expire three days after they finish unless a live session record still references them. |
+| Laptop | Installed code under `~/.copilot/extensions/weft/`. Under `~/.weft/` (user-only): configuration and the phone access policy (`weft.config.json`), Station's pairing identity and trusted phone key (`pairing-identity.json`), the pipe secret (`station.secret`), Station status (`station-status.json`, no secrets), logs, and each session's catch-up store (`session-streams/`, plaintext, three-day retention; see [privacy](../PRIVACY.md)). |
 | Relay infrastructure | No session content, transcripts, or key escrow. It handles encrypted envelopes in transit. The infrastructure provider may retain ordinary operational metadata or logs such as IP addresses, timestamps, and channel identifiers. |
 
-Removing a session from the phone deletes its locally cached transcript. Rotating a
-persistent pairing invalidates the old pairing identity; clearing browser/app data or
-removing `~/.weft/` deletes the corresponding local state. Closing a `copilot` terminal
-ends that live session and its ephemeral `/weft` key.
-
-Running `/clear` also ends the current phone attachment and does not transfer its
-identity to the replacement conversation. The replacement session starts dormant and
-requires fresh activation.
+Removing a session from the phone deletes its locally cached transcript. Replacing the
+phone invalidates the old phone's key; clearing browser/app data or removing `~/.weft/`
+deletes the corresponding local state. Closing a `copilot` terminal ends that session and
+closes its pipe; the phone is told it ended.
 
 Event logs are bounded local troubleshooting data, not an exhaustive audit trail or
 a health-history service. The device log includes snapshot messages, and adjacent

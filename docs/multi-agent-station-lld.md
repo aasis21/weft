@@ -1,5 +1,7 @@
 # Station-managed Codex and Claude: low-level design
 
+> Superseded by [design/0.3.0-hld.md](design/0.3.0-hld.md) for Station lifecycle, pairing and session connections.
+
 Status: implementation proposal; no multi-agent product implementation is claimed.
 Date: 2026-11-07.
 Parent: [Multi-agent Station HLD](multi-agent-station-hld.md).

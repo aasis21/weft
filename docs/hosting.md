@@ -2,7 +2,7 @@
 
 [Documentation handbook: transports and hosting](https://aasis21.github.io/weft/#transports)
 
-Weft supports Supabase Realtime Broadcast and a shared relay exposed through
+Weft supports Supabase Realtime Broadcast and a relay that Station hosts itself behind a
 Microsoft Dev Tunnel. Both carry encrypted traffic between the paired endpoints.
 The **code** is open source (Apache-2.0); operating a **relay** is a separate concern.
 
@@ -11,23 +11,22 @@ use the configured hosted relay. Continue here only to operate or select a relay
 
 ## Control plane and session traffic
 
-Device Station is the required machine-wide bridge for phone-driven discovery, Start,
-Open/Resume, and dormant-session activation. `/weft` is an explicit direct pairing for
-one current Copilot session and does not require Station.
+Station is the laptop's one Weft process and the only one that talks to the network. It
+holds the single end-to-end encrypted channel to the paired phone over the selected
+transport. Every Copilot session (CLI or local Copilot app) dials Station over a local
+pipe (`\\.\pipe\weft-station-<hash>` on Windows, `~/.weft/station.sock` elsewhere),
+authenticated with the user-only secret `~/.weft/station.secret`. A session never opens a
+relay connection itself; the pipe never leaves the laptop.
 
-Before activation, each compatible extension writes only its own small user-local live record
-(`~/.weft/sessions-live/`) and listens on one Windows named pipe or Unix-domain socket. It performs
-no relay lookup, remote connection, cryptography, QR generation, logging, diagnostics, polling,
-heartbeat, retry timer, or other timer. The record provides discovery, recovery and the facts
-Station uses to derive session health; the local pipe provides authenticated, fenced commands
-(probe, activate, link repair, takeover, quiesce, reload). Neither is a relay.
+Station multiplexes all sessions on the one channel and applies the phone access policy
+before anything is sent. While no phone is connected, sessions send nothing over the pipe
+toward the phone. Peers on an older protocol cannot connect; 0.3.0 requires pairing again
+after upgrading from 0.2.x.
 
-After pairing, application traffic flows directly between the phone and Copilot session
-over the selected encrypted Supabase or Dev Tunnel transport. Device Station and the
-local control pipe are not in the active phone traffic path. When Station's Dev Tunnel address
-changes it tells the bound phone with an `endpoint_update` message; a session's own link retries
-on its own with or without Station. Peers on an older Weft protocol are refused explicitly with an
-`update_required` message.
+With Dev Tunnel, Station runs the relay itself (an in-process WebSocket hub on
+`127.0.0.1`) and supervises `devtunnel host`, which forwards the public tunnel URL to it.
+There is no separate relay process or task. With Supabase, Station joins one private
+Realtime channel.
 
 ## Two separate things
 
@@ -67,8 +66,10 @@ You need a Supabase project with Realtime enabled and quotas appropriate to your
    - or edit `~/.weft/supabase.json` (`{"url": "...", "anonKey": "..."}`) and run `weft set-transport supabase`
 
 Use only the client-safe anon/publishable key, never a service-role key: the phone
-receives this configuration in the QR. Restart the station after changing relay settings.
-Scan the newly printed QR so the phone learns the new relay descriptor.
+receives this configuration in the QR. `weft set-transport` restarts a running Station.
+Then pair the phone again so it learns the new relay descriptor: a phone that is still
+trusted gets no new QR from `weft pair`, so use `weft start --new-device` (or
+**Replace paired phone** in Control Center).
 
 Because every payload is end-to-end encrypted, the relay (yours or anyone's) is
 untrusted infrastructure: it routes ciphertext and stores no session content. Depending
@@ -78,7 +79,7 @@ addresses, and channel identifiers.
 ## Configuring the extension's transport
 
 Unlike the mobile build (which takes no env config at all — the relay URL + anon key travel
-in the pairing QR the phone scans), the Copilot session extension has **no env var / `.env`**
+in the pairing QR the phone scans), Station has **no env var / `.env`**
 for this either — it is configured via two small files in `~/.weft/`:
 
 - `~/.weft/weft.config.json` — the transport **pointer** (`{"transport": {"kind":
@@ -96,27 +97,22 @@ reinstalling/rebuilding the extension can never silently reset or shadow your ch
 transport — only `weft set-transport` (or the installer, on first run / when you explicitly
 pass `-Transport` / `-SupabaseUrl` / `-SupabaseKey`) ever writes them.
 
-> **Devtunnel transport is operator-run, with one exception** — `weft start` (the standalone
-> Device Station) will bring the shared relay up itself if it isn't already healthy: it checks
-> the `devtunnel` CLI, runs `devtunnel user login -g` when signed out, provisions the relay,
-> watches its health while the station runs, and tears it down again on exit (only if that
-> station was the one that started it). `/weft` inside a Copilot session still never spawns
-> the relay — bring it up first with `weft devtunnel start`, which owns the relay for as long
-> as that terminal stays open and survives station restarts. If no relay is running, `/weft`
-> fails fast with an error pointing at that command.
-> See [`setup.md`](./setup.md#pairing-with-the-devtunnel-transport).
+> **Dev Tunnel is hosted by Station.** With `weft set-transport devtunnel`, `weft start`
+> checks the `devtunnel` CLI and signs you in when needed (`devtunnel user login`). Station
+> then creates or reuses a persistent tunnel (saved in `~/.weft/devtunnel.json` so the URL
+> survives restarts), allows anonymous connect on it, and runs `devtunnel host` as its own
+> child. It restarts the host when it exits or when the public URL stops answering while the
+> internet is up, and reports `auth-required` when the sign-in expires (`weft signin` fixes
+> it). See [`resilience-design.md`](./resilience-design.md).
 
 ## Option C — use Microsoft Dev Tunnel
 
 Install the `devtunnel` CLI, select `weft set-transport devtunnel`, and run
-`weft start`. The station reuses a healthy relay or provisions one and prompts for
-login when needed. For `/weft` inside Copilot, start the shared relay separately
-with `weft devtunnel start` and keep its owning terminal open.
-
-Use `weft devtunnel status` to inspect the shared relay. `weft devtunnel stop`
-disrupts all connections using it. See the
-[lifecycle procedure](./setup.md#pairing-with-the-devtunnel-transport) for ownership,
-reconnection, and station-managed provisioning.
+`weft start`. Station hosts the tunnel under your Microsoft (or, with
+`weft signin --github`, GitHub) account; no cloud project is needed. `weft status` shows the
+public URL and state. When Station reports `auth-required`, run `weft signin`. If the tunnel
+had to be recreated (`needs-new-qr`), pair the phone again. See the
+[Dev Tunnel section of the setup guide](./setup.md#pairing-with-the-devtunnel-transport).
 
 ## Operating a public instance
 

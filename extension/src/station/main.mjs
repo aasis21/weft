@@ -12,7 +12,7 @@ import { STREAM_STORE_DIRECTORY_NAME } from "../session/streamStore.mjs";
 import { sweepStrandedTempFiles, weftHome } from "../weftHome.mjs";
 import { createStationNetwork } from "./network.mjs";
 import { createStation } from "./station.mjs";
-import { clearStationStatusFile, writeStationStatusFile } from "./statusFile.mjs";
+import { clearStationStatusFile, readStationStatusFile, writeStationStatusFile } from "./statusFile.mjs";
 
 export const ENDED_SESSION_RETENTION_MS = 24 * 60 * 60_000;
 // Sessions redial within seconds of a Station start; sweep only after they had the chance.
@@ -96,8 +96,11 @@ export async function runStation({
     statusTimer.unref?.();
   }
 
+  // Sessions of the previous run redial after a restart; the phone's first snapshot waits for them.
+  const previous = readStationStatusFile({ baseDir });
+  const previousSessionIds = Array.isArray(previous?.sessionList) ? previous.sessionList.map((session) => session.sessionId) : null;
   const network = createNetwork({ channelId: identity.channelId, log, baseDir });
-  station = createStationCore({ network, log, baseDir, identity, onChange: scheduleStatus });
+  station = createStationCore({ network, log, baseDir, identity, previousSessionIds, onChange: scheduleStatus });
 
   let resolveStopped;
   const stopped = new Promise((resolve) => { resolveStopped = resolve; });

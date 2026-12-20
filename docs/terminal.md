@@ -9,7 +9,8 @@ environment, and running program.
 
 ## Start on the laptop
 
-Terminal access is enabled by default on supported Windows laptops. Start Device Station normally:
+Terminal access is enabled by default on supported Windows laptops. Station must be running
+(it starts at sign-in after the first `weft start`):
 
 ```powershell
 weft start
@@ -21,21 +22,22 @@ reconnect to that terminal rather than creating another shell or window.
 
 Remote shell access is **enabled by default**. It grants the paired phone direct access
 with the local account's permissions; Copilot approval prompts do not mediate these
-commands. The registered workspace is only a starting directory, not a sandbox.
-To disable it, add or update the following property in `~/.weft/weft.config.json`,
-preserving your other settings, then restart Station:
+commands. The default Start folder is only a starting directory, not a sandbox.
+To disable it, turn off **Allow the phone to open a terminal** under Control Center →
+**Phone access**, or set `terminal` to `false` in the `phoneAccess` section of
+`~/.weft/weft.config.json`, preserving your other settings:
 
 ```json
 {
-  "terminal": {
-    "enabled": false
+  "phoneAccess": {
+    "terminal": false
   }
 }
 ```
 
-Set `terminal.enabled` to `true`, or remove that setting, to enable access again.
-Configuration changes take effect when Station restarts. No terminal startup flag is required.
-Invalid or unreadable configuration stops startup rather than silently enabling access.
+Station applies the change immediately: it stops advertising the terminal and refuses new
+terminal requests. No terminal startup flag is required. A `weft.config.json` that cannot be
+read or parsed stops Station from starting rather than silently enabling access.
 
 Shared terminal currently requires Windows 10 build 18309 or newer, including
 Windows 11, and an interactive desktop for the visible laptop window. It uses
@@ -100,7 +102,7 @@ secrets into commands where the shell or invoked program might record them.
 
 | Symptom | What to do |
 | --- | --- |
-| Open terminal is unavailable | Update both endpoints, check `terminal.enabled` in the laptop configuration, and restart Station on a supported Windows laptop. |
+| Open terminal is unavailable | Update both endpoints, check that the terminal is allowed under Control Center → Phone access, and make sure Station runs on a supported Windows laptop. |
 | Native terminal runtime is missing or incompatible | Reinstall or update the complete supported release; copying only the JavaScript bundle is insufficient. |
 | Laptop window could not open | Read the Station error and fix the local console/terminal launch problem before retrying. |
 | Output stops after a connection loss | Reconnect to the existing terminal. Do not open another shell or repeat a command blindly. |

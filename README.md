@@ -47,11 +47,11 @@ connect to existing sessions while the actual process keeps running on your lapt
 trees: browse workspace folders lazily or see files this session read or wrote,
 including permitted external paths. Changes shows touched workspace files' Git diffs.
 Both trees and chat file links use the same read-only, on-demand viewer.
-Opt in through `files` in the central `~/.weft/weft.config.json`, with explicit
-named roots and optional exclusions. An allowed Git repository root includes its
-verified registered worktrees. Weft exclusions, host directory permissions and
-native approvals apply; file sharing does not depend on Copilot's experimental
-content-exclusion API.
+A shown session's own folder is browsable; other folders only when you turn on **Files**
+for them under Control Center → **Phone access**, with optional exclusions. An allowed
+Git repository root includes its verified registered worktrees. Weft exclusions, host
+directory permissions and native approvals apply; file sharing does not depend on
+Copilot's experimental content-exclusion API.
 
 Weft is not a remote desktop and it does not move your workspace to the cloud. Copilot and
 your tools continue to run under your account on the laptop; the phone provides a focused,
@@ -59,7 +59,7 @@ mobile-first interface to that work.
 
 ## Install in under a minute
 
-Install the prebuilt extension and Device Station. No repository clone, mobile app-store
+Install the prebuilt extension and Station. No repository clone, mobile app-store
 download, or relay account is required.
 
 ```powershell
@@ -78,70 +78,70 @@ Open the laptop Control Center:
 weft
 ```
 
-Review **Setup**, then explicitly choose **Start Station** on **Control**.
-For terminal-only startup, run `weft start` instead.
-Then point your phone camera at the dashboard or terminal QR: it is a
-`https://useweft.netlify.app/pair#…` link that opens the Weft Android app (or the web app) and
-pairs straight away. In-app **Scan QR to pair** → **Scan laptop QR** and **Paste code** still
-work. On Windows and macOS,
-Station runs in the background and you can close this terminal. Use `weft status`
-and `weft stop` to manage it. Startup is manual, not automatic at boot/sign-in.
-Use `weft start --foreground` for terminal-owned diagnostics; other platforms
-retain foreground operation.
+Choose **Start Station** on **Overview**, then open **Pairing**. For terminal-only setup,
+run `weft start`; it prints the QR. Point your phone camera at the QR: it is a
+`https://useweft.netlify.app/pair#…` link that opens the Weft Android app (or the web app)
+and pairs straight away. In-app **Scan QR to pair** → **Scan laptop QR** and **Paste code**
+still work.
 
-**Laptop Control Center:** run `weft` (or `weft ui`) to open a private local app-style window for
-Station/relay controls, projects, settings, pairing, and discoverable Copilot
-sessions. It works with Station stopped and uses the same management layer as the
-CLI. Installed Edge/Chrome/Chromium supplies the window; no desktop framework is required.
-Use `weft ui --browser` for a normal browser tab. If no supported browser is found,
-Weft reports the default-browser fallback rather than installing one.
-Closing the window does not stop workloads. Windows installs add a Start menu
-shortcut; `weft ui shortcut` adds a desktop shortcut. `weft ui status` and
-`weft ui stop` manage only the local UI host.
-`weft help` or `weft --help` shows the complete command reference without opening
-the dashboard. Bare `weft` does not start Station; use the explicit controls or
-`weft start` when you want device-level phone access.
+You pair once. Station is Weft's one background process: `weft start` installs it as a
+per-user service that starts when you sign in (Windows Task Scheduler; macOS LaunchAgent,
+best effort; Linux has no autostart), and restarts it after a crash or hang. You can close
+the terminal. `weft status` shows its state and `weft stop` stops it until the next
+`weft start`. `weft start --no-autostart` skips the sign-in trigger;
+`weft start --foreground` runs it in the terminal for diagnostics.
 
-The **Control** page separates sessions not shared with a phone, sessions awaiting a phone,
-and confirmed recent mobile links. It shows worker versions/uptime, sanitized relay
-addresses, forwarding checks and real startup/retry progress. Saved phone trust is
-not treated as proof of live contact; older workers without these fields remain
-explicitly unreported until they are restarted on an updated build.
-It adapts connection information to Dev Tunnel or Supabase and keeps saved pairing
-visible when Station is stopped. **Setup** combines registered projects, connection
-settings and access policy, while retaining separate explicit project actions and
-configuration saves.
+**Choose what the phone sees.** Every Copilot session on the laptop connects to Station by
+itself. The phone sees sessions working inside the folders you list under Control Center →
+**Phone access**, plus sessions you show with `/weft show`; `/weft hide` hides one and
+`/weft status` reports the connection. Per folder, **Start** lets the phone start Copilot
+there and **Files** lets it browse files. Station enforces this on the laptop.
 
-**Local diagnostics:** logging is on by default for this laptop. Use **Setup ->
-Local diagnostic logging**, or `weft set-logging off` / `weft set-logging on`.
-`weft show-logging` checks the setting; `weft logs` and **Diagnostics -> Load
-diagnostics** show the latest 100 sanitized Station/management entries. Logs include
-startup stages, session-list timings and correlated launch outcomes, not prompts,
-terminal output, project paths or pairing secrets. Updated Weft writers honor the
-switch without a restart; existing files and Copilot's own history are unchanged.
-**Diagnostics -> Phone traffic** shows a live, metadata-only list of the latest 100
-messages between this laptop and your phone, with readable event names, direction,
-size and reply timing, to diagnose "online but nothing works" problems.
-See [privacy and retention](PRIVACY.md#local-diagnostics).
+**Upgrading from 0.2.x?** Pair once more after updating the laptop and phone; 0.3.0 is not
+compatible with 0.2.x. `weft start` removes the old relay task and migrates registered
+projects and file-sharing settings into phone access.
 
-On Windows, phone-launched CLI sessions open an interactive terminal even when
-Station runs in the background without Windows Terminal. A launched terminal is
-not yet proof of a connected session; Weft waits for the session runtime handoff.
-Finish any native Copilot startup prompts in that terminal, including unrelated
-extension permission requests. Weft does not automatically approve them.
+**Laptop Control Center:** run `weft` (or `weft ui`) to open a private local app-style
+window with **Overview**, **Sessions** (show or hide each session, start one, reload Weft
+in open sessions), **Phone access**, **Pairing**, **Settings** and **Diagnostics**. It
+works with Station stopped and uses the same management layer as the CLI. Installed
+Edge/Chrome/Chromium supplies the window; no desktop framework is required. Use
+`weft ui --browser` for a normal browser tab. Closing the window does not stop Station.
+Windows installs add a Start menu shortcut; `weft ui shortcut` adds a desktop shortcut.
+`weft ui status` and `weft ui stop` manage only the local UI host. `weft help` shows the
+complete command reference without opening the dashboard. Opening the dashboard does not
+start Station.
 
-On macOS, phone-launched CLI sessions open in Terminal.app, including when Station
-has no inherited terminal environment. Clipboard text transfer, bounded Keep Awake
-leases, and battery/AC status work on Windows and macOS. Running-app lists, shared
-terminals, and background Station supervision remain Windows-only.
+**When something is wrong,** `weft status`, Control Center and the phone name the reason:
+waiting for internet, repairing the tunnel, Dev Tunnels sign-in required (`weft signin`),
+or a replaced tunnel that needs a new QR. Station repairs the rest by itself; see
+[reliability](docs/resilience-design.md). `weft doctor` checks Copilot, extension loading,
+autostart and the Dev Tunnels sign-in.
 
-> **Already paired?** Run `weft start` normally. Use `weft start --new-device` only when
+**Local diagnostics:** logging is on by default for this laptop. Use **Settings → Local
+diagnostics**, or `weft set-logging off` / `weft set-logging on`. `weft show-logging`
+checks the setting; `weft logs` and **Diagnostics → Load diagnostics** show the latest 100
+sanitized entries. Logs include state changes and launch outcomes, not prompts, terminal
+output or pairing secrets. **Diagnostics → Phone traffic** shows a metadata-only list of the
+latest 100 messages between Station and your phone. See
+[privacy and retention](PRIVACY.md#local-diagnostics).
+
+On Windows, phone-launched CLI sessions open an interactive terminal even when Station runs
+in the background without Windows Terminal. Finish any native Copilot startup prompts in
+that terminal; Weft does not approve them. If the session does not connect within 30
+seconds, Station checks Copilot's logs and reports a known cause (for example, Copilot
+loaded no extensions) to the phone.
+
+On macOS, phone-launched CLI sessions open in Terminal.app. Clipboard text transfer,
+bounded Keep Awake leases, and battery/AC status work on Windows and macOS. Running-app
+lists and the shared terminal remain Windows-only.
+
+> **New phone?** Use `weft start --new-device` (or **Replace paired phone**) only when
 > replacing the trusted phone or after clearing the phone browser's storage.
 
-**Already in Copilot?** `/weft` shows a terminal QR in CLI or a pairing canvas in the
-local Copilot app; asking to **open Weft pairing** works too. Device Station's Resume
-screen can connect to local app sessions, but it launches new sessions through CLI.
-Cloud and remote-host app sessions are not discovered on this laptop.
+**Copilot app sessions** connect to Station like CLI sessions and appear on the phone when
+phone access shows them. Resuming from the phone launches Copilot CLI. Cloud and
+remote-host app sessions are not on this laptop and do not appear.
 
 ## Product tour
 
@@ -176,10 +176,10 @@ Cloud and remote-host app sessions are not discovered on this laptop.
   your Copilot account offers and the current model's reasoning-effort levels; `/model` and
   `/effort` do the same from the keyboard, and `/interactive`, `/plan` and `/autopilot` switch mode.
   Weft reports failures from Copilot instead of claiming a change succeeded.
-- **Multi-device workspace** — use one phone to move among paired laptops, registered
-  projects, and active or historical sessions.
-- **Safe launch recovery** — reconnect to slow Start and Resume operations instead of
-  silently creating duplicate Copilot processes.
+- **Multi-device workspace** — use one phone to move among paired laptops, the folders each
+  laptop shares, and active or saved sessions.
+- **Launches that explain themselves** — Start and Resume report when the new session connects,
+  or why it did not (for example, Copilot loaded no extensions).
 - **Shared terminal** — open and resume one real shell on supported Windows laptops. See
   [terminal controls and access boundaries](docs/terminal.md).
 - **Explore between turns** — use compact header tiles for Discover, Watch, Play, and
@@ -193,10 +193,12 @@ Cloud and remote-host app sessions are not discovered on this laptop.
 ## Trust model
 
 - **AES-256-GCM end-to-end encryption.** Pairing uses ECDH and a fresh handshake nonce.
-- **Content-free relay.** Supabase Realtime or a self-hosted Dev Tunnel carries encrypted
+- **Content-free relay.** Supabase Realtime or a Dev Tunnel hosted by Station carries encrypted
   envelopes without storing session content.
-- **Local continuity.** Device configuration and persistent pairing material live under
-  `~/.weft/`; phone session data remains in local device storage.
+- **Local continuity.** Device configuration, the phone access policy and persistent pairing
+  material live under `~/.weft/`; phone session data remains in local device storage.
+- **Laptop-side policy.** Station decides which sessions, folders, files and controls the phone
+  may use, and the phone cannot override it.
 - **Explicit authority.** The phone receives the same approval boundaries exposed by the
   underlying Copilot session. Weft does not invent an automatic approval policy.
 - **Explore stays local by default.** The live Copilot dock projects data already present
@@ -212,71 +214,60 @@ Read the full [security model](docs/security.md), [privacy policy](PRIVACY.md), 
 
 ## Architecture
 
-### Session activation contract
+Weft 0.3 (protocol v4). Design record: [`docs/design/0.3.0-hld.md`](docs/design/0.3.0-hld.md)
+and [`docs/design/0.3.0-lld.md`](docs/design/0.3.0-lld.md).
 
-Protocol v3 (Weft 0.2.75). Older laptops, phones and on-disk files are refused with an explicit
-"update Weft" message, never adapted silently.
-
-- **One record per running Weft instance.** Every Copilot session with Weft writes exactly one
-  user-local live record, `~/.weft/sessions-live/<runtimeId>.json`, plus a private capability
-  file for its local control pipe. Only that session writes its record. A dormant session performs
-  no remote/network access, pairing cryptography, QR work, logging, polling, heartbeat or timer.
-- **Facts, not self-reported health.** The record holds facts (link state and generation, attempt
-  count, deadline, last error code, controller revision, last phone contact, whether the phone is
-  watching). Station, the phone and Control Center derive the same label and reason from those
-  facts with one shared projection (`shared/sessionHealth.mjs`): `dormant · connecting · waiting ·
-  linked · stalled · ending · gone`.
-- **One writer per saved Copilot session.** Station opens a session only with proof: a live,
-  responsive runtime is activated or repaired in place; another phone's session needs a confirmed
-  takeover bound to that runtime and its controller revision; a session whose owner cannot be
-  proven fails as `owner-unknown`; Copilot is resumed in a new terminal only when no writer is
-  proven. Two requests for the same session share one lock: the second follows the first.
-- **The phone names a target, Station picks the mechanism.** `open_session` carries `{ project }`
-  or `{ sessionId }`; progress streams as `lifecycle_status` stages (`accepted → resolving →
-  [awaiting-confirmation] → dispatching → awaiting-runtime → preparing-link`) and ends `done`,
-  `failed`, `cancelled` or `outcome-unknown`. A cancel after dispatch says the session may already
-  be starting and is never followed by a second launch.
-- **Ready means end-to-end ready.** A session link is `linked` only after the handshake ACK and a
-  `link_ready` exchange sent after every handler is attached. Each connect attempt has a 30 s
-  deadline, is cancellable, backs off (1.5 s doubling to 15 s), and is logged and recorded. Work from
-  a retired link generation is dropped; a retired instance never ACKs a hello or runs a prompt.
-- **Station supervises, sessions heal themselves.** Without Station a session keeps reconnecting on
-  its own. With Station, a 15 s sweep probes every live session (including `/weft`-only ones),
-  repairs a stuck link in place at most twice per episode, reports unresponsive sessions instead of
-  restarting them, and runs one shared check when every session is stuck at once. After laptop
-  sleep the first sweep only observes. A backgrounded phone is `phone-away`, never a fault.
-- **Commands are local and authenticated.** The Windows named pipe or Unix-domain socket of each
-  session accepts `probe`, `activate`, `resetLink`, `replaceController`, `quiesce`, `traffic` and
-  `reloadExtension`, authenticated by the capability in the first frame. Station connects only for
-  a command; a command that misses its 5 s deadline is treated as unknown, never as cancelled.
-- After pairing, prompts, events, approvals, streaming, and terminal traffic flow directly between
-  the phone and session over the encrypted relay. Active phone traffic does not pass through Device
-  Station or the local control pipe.
-- `/clear` ends the current phone attachment. The replacement Copilot session starts dormant and
-  requires fresh activation through Station or `/weft`.
-- Finished open requests (and the private identity of a launched session) are kept for three days
-  after they finish, unless a live session record still references them.
+- **One process on the laptop.** Station is the only Weft background process. It starts at
+  sign-in, holds the one encrypted channel to the paired phone, and hosts the transport:
+  with Dev Tunnel it runs the relay hub in-process and supervises `devtunnel host`; with
+  Supabase it joins one Realtime channel.
+- **Sessions dial Station.** Every Copilot session (CLI or local Copilot app) loads the Weft
+  extension, which connects to Station over a local pipe (`\\.\pipe\weft-station-<hash>` on
+  Windows, `~/.weft/station.sock` elsewhere) authenticated by the user-only secret
+  `~/.weft/station.secret`. A connected pipe is the proof that a session is alive; a closed
+  pipe tells the phone at once that the session ended. Sessions never open a network
+  connection themselves.
+- **One channel, many sessions.** The phone's channel has a `station` topic (hello,
+  snapshot, session list, status, heartbeat, start, resume, launch, denied) and a `session`
+  topic that carries each session's existing events, routed by session id
+  (`shared/stationProtocol.mjs`). Device features (terminal, clipboard, keep-awake,
+  monitoring) keep their `control` messages.
+- **Quiet when unused.** While no phone is connected, sessions send nothing. Each session
+  keeps its catch-up events on disk; on reconnect the phone gets a snapshot, and each session
+  it opens catches up from its store. The phone sends a heartbeat every 20 s in the
+  foreground and 120 s in the background; Station treats it as gone after 6 minutes of
+  silence.
+- **One policy, enforced on the laptop.** `phoneAccess` in `~/.weft/weft.config.json` lists
+  folders (with Start and Files), shown and hidden sessions, exclusions, the terminal switch
+  and the approvals for phone-started sessions. Sessions outside the folders are hidden.
+  Station filters what it sends and refuses requests the policy does not allow.
+- **Launches with a token.** Start and Resume from the phone open Copilot in a terminal with
+  a one-time launch token; the new session returns it when it dials in. After 30 s without
+  it, Station diagnoses the launch and reports the reason.
+- **Self-healing.** Station restarts after crashes and hangs, rechecks the connection after
+  sleep and network changes, and restarts a stale tunnel host on the same URL. It names the
+  states it cannot fix alone (`auth-required`, `needs-new-qr`). See
+  [`docs/resilience-design.md`](docs/resilience-design.md).
 
 ```
 +------------------------------+        +------------------------------+        +-------------------------------+
-| Weft Mobile                  |        |   Encrypted relay            |        |  Laptop Copilot host          |
-| (React PWA + Capacitor)      |        |   Supabase or Dev Tunnel     |        |  CLI or local app (parent)    |
-|                              |        |   private:weft:<channelId>   |        |   └─ extension.mjs (child)    |
-|  • scans QR (channel + grant)|  WSS   |   • in-memory pub/sub        |  WSS   |   • joinSession()             |
-|  • ECDH → AES-256-GCM        | <----> |   • zero DB persistence      | <----> |   • onPermissionRequest→relay |
-|  • decrypts token stream     |        |   • RLS-gated private chan   |        |   • on(assistant.message)→push|
-|  • native-style approval UI  |        |                              |        |   • session.send(phone prompt)|
-|  • prompt + mode controls    |        |                              |        |   • terminal QR / app canvas  |
+| Weft Mobile                  |        |   Encrypted relay            |        |  Laptop                       |
+| (React PWA + Capacitor)      |        |   Supabase or Dev Tunnel     |        |   Station (one process)       |
+|                              |        |                              |        |    • phone channel + policy   |
+|  • scans Station's QR        |  WSS   |   • forwards ciphertext      |  WSS   |    • relay hub + devtunnel    |
+|  • ECDH → AES-256-GCM        | <----> |   • stores no content        | <----> |      host, or Supabase        |
+|  • one channel per laptop    |        |                              |        |   local pipe ▲                |
+|  • sessions, approvals, chat |        |                              |        |   Copilot sessions (CLI/app)  |
 +------------------------------+        +------------------------------+        +-------------------------------+
-        all payloads E2E-encrypted; Supabase sees ciphertext only
+        all payloads E2E-encrypted; the relay sees ciphertext only
 ```
 
 Three layers, one monorepo:
 
 | Workspace | What it is |
 |---|---|
-| `extension/` | The CLI/app session extension (`joinSession`) + a local test **harness** that mimics the phone with no Supabase needed. |
-| `shared/` | Contracts imported by **both** ends: message schema, E2E crypto (ECDH→AES-GCM), and pluggable local, Supabase, and WebSocket relay transports. |
+| `extension/` | The `weft` CLI and Station (`src/station/`), the session extension (`src/session/`), and a local test **harness** that mimics the phone with no Supabase needed. |
+| `shared/` | Contracts imported by **both** ends: message schema, Station protocol, E2E crypto (ECDH→AES-GCM), and pluggable local, Supabase, and WebSocket relay transports. |
 | `mobile/` | React + Vite + Capacitor app shipped as the supported **PWA** ([useweft.netlify.app](https://useweft.netlify.app)), with in-browser camera QR scanning and an Android development shell. |
 
 ### Design principles
@@ -291,28 +282,31 @@ Three layers, one monorepo:
   single-use pairing grant; ECDH + a fresh handshake nonce derives the AES-256-GCM key.
   Supabase only ever sees ciphertext.
 - **Local continuity.** The phone stores session metadata, transcript history, preferences,
-  and pairing keys locally. Persistent Device Station keys and configuration stay under
-  `~/.weft/` on the laptop. Removing a session deletes its locally cached phone transcript.
+  and pairing keys locally. Station's keys, the phone access policy, configuration and each
+  session's catch-up store stay under `~/.weft/` on the laptop. Removing a session deletes
+  its locally cached phone transcript.
 - **stdout is sacred.** The host reserves stdout for JSON-RPC; extension UX uses
-  `session.log()` or the pairing canvas.
+  `session.log()`.
 
 ---
 
 ## Runtime & packaging model
 
-- The extension is authored in `extension/src/` and bundled (esbuild) to a single
-  `extension/dist/extension.mjs` plus the lazily imported `extension/dist/sessionLink.mjs`
-  and on-demand `extension/dist/pairingCanvas.mjs`.
-  `@github/copilot-sdk` is marked **external** (the Copilot host provides
-  it at runtime); everything else (e.g. `@supabase/supabase-js`, `shared/`) is bundled in.
+- The code is authored in `extension/src/` and bundled (esbuild) into two files:
+  `extension/dist/extension.mjs` (the session extension, entry `src/session/extension.mjs`)
+  and `extension/dist/weft.mjs` (the `weft` CLI, which also runs Station).
+  `@github/copilot-sdk` is marked **external** (the Copilot host provides it at runtime);
+  everything else (e.g. `@supabase/supabase-js`, `shared/`) is bundled in, except the
+  native `node-pty` runtime, which ships next to the bundles.
 - Install copies `extension/dist/` into `~/.copilot/extensions/weft/`, discovered by CLI
   and local app sessions (see `setup.*` / `install.*`) — that directory holds installed **code
-  only**. All user config lives separately in `~/.weft/`: `weft.config.json` (registered
-  projects, transport choice, device name) and `supabase.json` (relay URL + anon key). There
-  is no `.env` / env-var override — reinstalling or rebuilding never touches either file, so
-  your chosen transport always survives. Crypto uses Web Crypto — no native deps.
+  only**. All user data lives separately in `~/.weft/`: `weft.config.json` (transport choice,
+  device name, diagnostics setting, phone access policy), `supabase.json` (relay URL + anon
+  key), Station's pairing identity and pipe secret, and session catch-up stores. There is no
+  `.env` / env-var override for the transport — reinstalling or rebuilding never touches
+  these files. Crypto uses Web Crypto.
 - For local development you do **not** need to install into `~/.copilot`: run the **harness**
-  (`extension/harness/`) which drives the extension logic against `LocalTransport`.
+  (`extension/harness/`) which drives the session relay against `LocalTransport`.
 
 ---
 
@@ -323,8 +317,8 @@ Source builds require **Node.js 20 or newer**.
 ```sh
 npm install --workspaces --include-workspace-root  # resolve shared, extension, and mobile
 npm test -w @aasis21/weft-shared            # crypto + pairing + transport + message tests
-node extension/harness/harness.mjs --auto   # full relay loop vs a simulated phone (no Supabase)
-npm run build -w @aasis21/weft-extension    # bundles -> extension/dist/extension.mjs + sessionLink.mjs
+node extension/harness/harness.mjs --auto   # session relay loop vs a simulated phone (no Supabase)
+npm run build -w @aasis21/weft-extension    # bundles -> extension/dist/extension.mjs + weft.mjs
 npm run build -w @aasis21/weft-mobile       # Vite production build
 cd mobile && npm run dev                    # then pick "Demo / Simulator"
 node design/capture.mjs                     # refresh product screenshots from the hosted app
@@ -335,7 +329,8 @@ See [`docs/setup.md`](docs/setup.md) for the full developer guide.
 | Doc | What |
 |---|---|
 | [`docs/setup.md`](docs/setup.md) | install, verify, run, and Supabase wiring |
-| [`docs/advanced.md`](docs/advanced.md) | `/weft`, transports, pairing modes, and command reference |
+| [`docs/advanced.md`](docs/advanced.md) | phone access, `/weft show\|hide`, transports, pairing, and command reference |
+| [`docs/resilience-design.md`](docs/resilience-design.md) | how Station stays running and reconnects; status names |
 | [`docs/pairing.md`](docs/pairing.md) | the ECDH pairing handshake |
 | [`docs/security.md`](docs/security.md) | threat model & cryptography |
 | [`docs/mode-switching.md`](docs/mode-switching.md) | runtime interactive/plan/autopilot switching |
@@ -378,6 +373,7 @@ npm test                                   # all workspaces: shared + extension 
 npm test -w @aasis21/weft-mobile           # just the mobile Vitest unit/scenario suite
 npm run coverage -w @aasis21/weft-mobile   # mobile coverage table (report-only, no gate)
 npm run test:e2e -w @aasis21/weft-mobile   # build dist/ + run the Playwright journeys
+npm run test:idle-budget -w @aasis21/weft-extension  # 15 sessions, no phone: 0 channel frames, Station memory budget
 ```
 
 ---

@@ -5,6 +5,48 @@ with the Weft extension and mobile app.
 
 ## Unreleased
 
+## 0.3.0
+
+**Breaking: pair once more.** 0.3.0 is not compatible with 0.2.x on either end. After
+updating the laptop and the phone, scan Station's QR again (`weft start` prints it; `weft pair`
+or Control Center → Pairing shows it again). Restart Copilot sessions that still run 0.2.x.
+Design: `docs/design/0.3.0-hld.md`, `docs/design/0.3.0-lld.md`. On first start the phone
+deletes per-session pairings, launch records, transcripts and event logs saved by 0.2.x;
+paired laptops and settings are kept.
+
+- **One laptop, one phone, one connection.** Station is the only Weft background process.
+  Every Copilot session (CLI or Copilot app) connects to Station over a local pipe secured by
+  a user-only secret, and Station carries all of them to the phone on one encrypted channel.
+  Per-session pairing, per-session QR codes, `/weft` pairing, the Copilot app pairing canvas,
+  session takeover and link recovery are gone.
+- **Station starts at sign-in and repairs itself.** `weft start` registers one task
+  (`Weft-station-<hash>`) with a sign-in trigger (`--no-autostart` to skip it; a LaunchAgent
+  on macOS, best effort) and removes the old `Weft-relay` task. Crashes and hangs restart
+  Station automatically. You no longer run `weft start` as a routine step.
+- **The tunnel heals instead of going quiet.** Station runs the Dev Tunnel relay itself and
+  supervises `devtunnel host`. After sleep, a network change or two failed checks of the public
+  URL while the internet is up, it restarts the host on the same URL. This fixes a laptop that
+  stayed unreachable for 54 hours until a manual restart.
+- **Named states instead of silence.** Station reports `online`, `waiting-network`,
+  `tunnel-repairing`, `auth-required` (run the new `weft signin`), `needs-new-qr` or
+  `relay-unavailable` to the phone, `weft status` and Control Center.
+- **Phone access policy.** One `phoneAccess` setting decides what the phone sees: folders
+  (with **Start** and **Files** per folder), shown and hidden sessions, file exclusions, the
+  terminal switch and the approvals for phone-started sessions. Sessions outside your folders
+  are hidden. `/weft show`, `/weft hide` and `/weft status` work inside a session. A shown
+  session's own folder is browsable unless excluded. Station enforces it on the laptop.
+  Registered projects, file-sharing roots and the terminal and launch settings migrate
+  automatically.
+- **Quiet when unused.** With no phone connected, sessions send nothing. Each session keeps
+  its catch-up on disk, and the phone catches up when it returns.
+- **Launches explain failures.** A session started or resumed from the phone carries a
+  launch token; if it does not connect within 30 seconds, Station reports why (for example,
+  Copilot loaded no extensions because a plugin manifest is unreadable) and closes the console.
+- **Control Center** has Overview, Sessions (show/hide), a Phone access editor, Pairing,
+  Settings and Diagnostics.
+- **CLI:** new `weft pair` and `weft signin`; `weft status` and `weft doctor` report the new
+  states, autostart and the Dev Tunnels sign-in. `weft devtunnel` and `weft set-pairing` are
+  removed.
 ## 0.2.77
 
 - **The phone shows the laptop's current Weft version.** About and Settings used the version Station

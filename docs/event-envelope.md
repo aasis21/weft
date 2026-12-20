@@ -2,8 +2,8 @@
 
 [Documentation handbook: protocol reference](https://aasis21.github.io/weft/#event-envelope)
 
-Weft uses one nested envelope for messages exchanged between the phone, Device
-Station, and Copilot session extensions. The shared contract lives in
+Weft uses one nested envelope for messages exchanged between the phone, Station,
+and Copilot session extensions. The shared contract lives in
 `shared/messages.mjs` and `shared/messages.d.ts`.
 
 ## Wire format
@@ -31,7 +31,7 @@ Design principles:
 - **`msg` is always an object,** even when empty (`interrupt`, `state_request`).
   Nothing kind-specific ever lives outside it.
 - **`channelId` and `sessionId` identify routing context** independently of the
-  message-specific payload. A Device Station event does not necessarily belong
+  message-specific payload. A Station or device event does not necessarily belong
   to a Copilot session, so `sessionId` is optional.
 - **`senderId` and `senderName` identify the source** for attribution in the UI.
 - **`ts` records the sender timestamp** in epoch milliseconds.
@@ -70,24 +70,36 @@ and payload definition.
 | `control` | `state_request` | `{}` |
 | `control` | `state_snapshot` | `{ busy, abortable, mode, latestTurnIndex, approvals, elicitations }` |
 
-## Device Station events
+## Station protocol (v4)
 
-The device channel handles laptop discovery and session launch coordination
-separately from each Copilot session's stream:
+Weft 0.3 carries everything between one laptop and the phone on one encrypted channel to
+Station (`shared/stationProtocol.mjs`). Besides the device `control` messages below it adds
+two event types:
+
+- **`station`** — Station-level frames, identified by `eventSubtype`: `hello`, `snapshot`,
+  `sessions`, `status`, `watch`, `ping`, `pong`, `start`, `resume`, `launch`, `denied`.
+- **`session`** — one session's envelope from the catalog above, wrapped as
+  `{ eventType: "session", v: 4, routeSessionId, message }`. Station routes it to or from that
+  session's local pipe, only for sessions the phone access policy shows.
+
+See [`design/0.3.0-lld.md`](design/0.3.0-lld.md) section 4 for the fields.
+
+## Device events
+
+Device features use `control` messages on the same channel, handled by Station:
 
 | Task | Control subtypes |
 | --- | --- |
-| Liveness and supported features | `device_heartbeat` |
-| Registered project choices | `project_list_request`, `project_list` |
-| Resumable sessions | `session_list_request`, `session_list` |
-| Launch or resume work | `spawn_session`, `resume_session`, `spawn_pairing`, `spawn_result`, `launch_status` |
-| Join a session offered by the laptop | `session_offers`, `session_claimed` |
+| Saved sessions the phone may resume (filtered by policy) | `session_list_request`, `session_list` |
 | Request current health | `device_monitor_start`, `device_monitor_stop`, `device_snapshot` |
 | Shared terminal lifecycle and input | `terminal_request`, `terminal_state` |
 | Private terminal output and reconnect screen | `terminal_output`, `terminal_snapshot` |
 | Transfer clipboard text explicitly | `clipboard_read`, `clipboard_write`, `clipboard_result` |
 | Control a temporary Keep Awake lease | `keep_awake_start`, `keep_awake_stop`, `keep_awake_status_request`, `keep_awake_status` |
 | Remove device trust | `forget_device` |
+
+Starting and resuming sessions use the `station` frames `start`, `resume` and `launch`.
+Station advertises supported features as capabilities in its `snapshot`.
 
 Health monitoring is capability-negotiated with `device-monitor-v1`. Its snapshot
 schema is separate from the session's `state_snapshot`: one describes the laptop,
@@ -108,7 +120,7 @@ separate channels; see [the diagnostic guide](https://aasis21.github.io/weft/#di
 ## Shared terminal controls
 
 Terminal support is separately negotiated through `device-terminal-v1`. It is enabled
-by default unless the laptop configuration sets `terminal.enabled` to `false`.
+by default unless the phone access policy sets `terminal` to `false`.
 `terminal_request` carries a correlated action:
 `open`, `attach`, `detach`, `input`, `resize`, `claim`, or `close`. Operations on an
 existing terminal include its `terminalId`; input also includes a monotonically
@@ -151,5 +163,7 @@ registered for its `eventType`.
   envelope types, and message factories.
 - `shared/pairing.mjs` establishes the session key.
 - `shared/channel.mjs` encrypts, sequences, validates, and dispatches envelopes.
-- `extension/src/relay.mjs` translates Copilot runtime events into shared messages.
+- `shared/stationProtocol.mjs` defines the `station` and `session` topics.
+- `extension/src/session/phoneRelay.mjs` translates Copilot runtime events into shared
+  messages; `extension/src/station/station.mjs` routes them.
 - `mobile/src/session/` applies messages to the phone session state.
