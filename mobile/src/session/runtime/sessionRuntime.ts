@@ -7,8 +7,6 @@ import {
   STATION_TIMING,
   SUBTYPE,
   WATCH_COOLDOWN_MS,
-  WATCH_LEASE_MS,
-  WATCH_RENEW_MS,
   approvalDecision,
   catchUpRequest,
   elicitationResponse,
@@ -136,11 +134,23 @@ const MAX_DEVICES = 10;
 const ENDED_SESSION_RETENTION_MS = 2 * 24 * 60 * 60_000;
 /** A just-launched session may be missing from a session list Station computed a moment earlier. */
 const LAUNCH_LISTING_GRACE_MS = 10_000;
+/** After Station restarts its sessions redial it, so a snapshot may briefly miss one that is alive. */
+const REBIND_GRACE_MS = 10_000;
+/**
+ * Watch leases asked of a session relay (it clamps detail to 15 s-2 min and compact to 6-15 min) and
+ * how often each is renewed: the open chat's detail every 45 s, everything else every 5 minutes.
+ */
+const WATCH_LEASES: Record<Exclude<WatchLevel, 'off'>, { leaseMs: number; renewMs: number }> = {
+  detail: { leaseMs: 120_000, renewMs: 45_000 },
+  compact: { leaseMs: 15 * 60_000, renewMs: STATION_TIMING.WATCH_RENEW_MS },
+};
+/** A catch-up request that gets no page back is asked again after this long. */
+const CATCH_UP_RETRY_MS = 20_000;
 /** Station gives up on a launch when its token expires; the phone waits a little longer. */
 const LAUNCH_TIMEOUT_MS = STATION_TIMING.LAUNCH_TOKEN_TTL_MS + 30_000;
 const OFFLINE_SEND_MESSAGE = 'The laptop is offline. Weft sends it when the laptop is back.';
 
-type SessionTimer = 'settle' | 'catch-up' | 'save' | 'meta' | 'eventSave';
+type SessionTimer = 'settle' | 'catch-up' | 'save' | 'meta' | 'eventSave' | 'watch-renew' | 'listing';
 
 export type LaunchOutcome = { ok: true; sessionKey: string } | { ok: false; message: string };
 
@@ -164,6 +174,15 @@ interface SessionWatch {
 }
 
 type CatchUpPosition = NonNullable<PersistedTimeline['catchUp']>;
+
+/** Renew on the level's cadence, or sooner if the relay granted a lease too short for it. */
+function watchRenewDelay(level: Exclude<WatchLevel, 'off'>, grantedMs: number): number {
+  return Math.min(WATCH_LEASES[level].renewMs, Math.max(10_000, grantedMs - 15_000));
+}
+
+function watchLease(level: WatchLevel): number | undefined {
+  return level === 'off' ? undefined : WATCH_LEASES[level].leaseMs;
+}
 
 function basename(path: string | null): string | null {
   if (!path) return null;
@@ -230,7 +249,6 @@ export class SessionRuntime {
   private readonly workspaceClients = new Map<string, WorkspaceClient>();
   private readonly watches = new Map<string, SessionWatch>();
   private readonly watchCooldowns = new Map<string, ReturnType<typeof setTimeout>>();
-  private watchTimer: ReturnType<typeof setInterval> | null = null;
   private readonly catchUpPositions = new Map<string, CatchUpPosition>();
   private readonly catchUpWrites = new Map<string, Promise<void>>();
   private readonly catchUpInFlight = new Set<string>();
@@ -310,11 +328,9 @@ export class SessionRuntime {
     ]);
     for (const key of store.dismissedKeys) this.dismissed.add(key);
 
-    const now = this.clock();
     const deviceIds = new Set(devices.map((d) => d.channelId));
-    const expired = store.sessions.filter((s) =>
-      !deviceIds.has(s.deviceChannelId) ||
-      (!s.pinned && s.key !== store.lastActiveKey && s.endedAt != null && now - s.endedAt > ENDED_SESSION_RETENTION_MS));
+    // Closed sessions past retention are swept once their laptop has listed what is still running.
+    const expired = store.sessions.filter((s) => !deviceIds.has(s.deviceChannelId));
     if (expired.length) await this.forgetStored(expired.map((s) => s.key));
     const kept = store.sessions.filter((s) => !expired.includes(s));
 
@@ -520,8 +536,11 @@ export class SessionRuntime {
     const message = laptopOfflineMessage(this.device(channelId)?.stationStatus);
     for (const session of this.sessionsOf(channelId)) {
       this.watches.delete(session.id);
+      this.awaitingListing.delete(session.id);
       this.catchUpInFlight.delete(session.id);
       this.timersFor(session.id).clear('catch-up');
+      this.timersFor(session.id).clear('watch-renew');
+      this.timersFor(session.id).clear('listing');
       if (session.connection.status !== 'ended') {
         this.store.dispatch(statusSet({ id: session.id, status: 'offline', error: message }));
       }
@@ -587,7 +606,9 @@ export class SessionRuntime {
   // --- the session list --------------------------------------------------------------------------
   /**
    * Station's visible sessions. New ones are added, listed ones come (back) up, and any other
-   * session of this laptop has ended. `full` marks a snapshot, which also settles dismissals.
+   * session of this laptop has ended. `full` marks a snapshot: it also settles dismissals, gives
+   * missing sessions a moment to redial, and re-sends every watch, since each relay starts at "off"
+   * after a (re)bind.
    */
   private applySessionList(channelId: string, summaries: SessionSummary[], full: boolean): void {
     const ids = new Set(summaries.map((s) => s.sessionId));
@@ -598,27 +619,65 @@ export class SessionRuntime {
       for (const key of ending) this.dismissed.delete(key);
       void forgetDismissals(ending);
     }
+    if (full) {
+      for (const session of this.sessionsOf(channelId)) this.forgetWatch(session.id);
+    }
 
     for (const summary of summaries) {
       const key = sessionKey(channelId, summary.sessionId);
       if (this.dismissed.has(key)) continue;
       this.awaitingListing.delete(key);
+      this.timersFor(key).clear('listing');
       if (!this.session(key)) this.addListedSession(channelId, summary);
       this.store.dispatch(sessionSummaryApplied({ id: key, summary }));
       const session = this.session(key);
+      if (session?.connection.status === 'ended' && this.persisted(key)) void patchSession(key, { endedAt: undefined });
       if (session && session.connection.status !== 'live') this.sessionUp(key);
       if (session?.connection.launch?.state === 'launching') this.store.dispatch(sessionLaunchSet({ id: key, launch: null }));
     }
 
     const now = this.clock();
     for (const session of this.sessionsOf(channelId)) {
-      if (ids.has(session.meta.sessionId)) continue;
-      const graceUntil = this.awaitingListing.get(session.id);
-      if (graceUntil !== undefined && now < graceUntil) continue;
+      if (ids.has(session.meta.sessionId) || session.connection.status === 'ended') continue;
+      let graceUntil = this.awaitingListing.get(session.id);
+      if (graceUntil === undefined && full) {
+        graceUntil = now + REBIND_GRACE_MS;
+        this.awaitingListing.set(session.id, graceUntil);
+      }
+      if (graceUntil !== undefined && now < graceUntil) {
+        this.armListingCheck(channelId, session.id, graceUntil - now);
+        continue;
+      }
       this.awaitingListing.delete(session.id);
-      if (session.connection.status !== 'ended') this.sessionEnded(session.id, session.connection.status === 'live');
+      this.sessionEnded(session.id, session.connection.status === 'live');
     }
+    if (full) {
+      this.silenceDismissed(channelId, ids);
+      void this.sweepEndedSessions(channelId);
+    }
+    this.updateWatches();
     this.syncStationWatches();
+  }
+
+  /** A session given time to appear in Station's list is closed if it still has not by then. */
+  private armListingCheck(channelId: string, key: string, delay: number): void {
+    this.timersFor(key).arm('listing', () => {
+      const session = this.session(key);
+      const listed = this.listed.get(channelId);
+      if (!session || !listed || listed.has(session.meta.sessionId) || session.connection.status === 'ended') return;
+      this.awaitingListing.delete(key);
+      this.sessionEnded(key, session.connection.status === 'live');
+    }, delay);
+  }
+
+  /** Sessions removed on this phone but still running stay silent: say so to each fresh relay. */
+  private silenceDismissed(channelId: string, ids: Set<string>): void {
+    const station = this.stations.get(channelId);
+    if (!station?.connected) return;
+    for (const sessionId of ids) {
+      if (!this.dismissed.has(sessionKey(channelId, sessionId))) continue;
+      void station.sendSession(sessionId, watchRequest(crypto.randomUUID(), 'off')).catch(() => {});
+    }
   }
 
   private addListedSession(channelId: string, summary: SessionSummary): void {
@@ -667,7 +726,7 @@ export class SessionRuntime {
   private closeStream(key: string): void {
     this.streams.get(key)?.();
     this.streams.delete(key);
-    this.watches.delete(key);
+    this.forgetWatch(key);
     this.catchUpInFlight.delete(key);
     this.workspaceClients.get(key)?.dispose();
     this.workspaceClients.delete(key);
@@ -686,7 +745,7 @@ export class SessionRuntime {
     this.store.dispatch(statusSet({ id: key, status: 'live' }));
     this.settleToolsPending.add(key);
     this.catchUpInFlight.delete(key);
-    this.watches.delete(key);
+    // Its relay starts at "off": the watch was forgotten when the session went down or the snapshot came.
     this.updateWatches();
     this.requestState(key);
     this.requestCatchUp(key);
@@ -697,7 +756,8 @@ export class SessionRuntime {
 
   private sessionEnded(key: string, wasLive: boolean): void {
     this.store.dispatch(endedSet({ id: key, reason: SESSION_CLOSED_MESSAGE }));
-    this.watches.delete(key);
+    this.forgetWatch(key);
+    this.timersFor(key).clear('listing');
     this.timersFor(key).clear('catch-up');
     this.catchUpInFlight.delete(key);
     if (this.persisted(key)) void patchSession(key, { endedAt: this.clock() });
@@ -820,6 +880,7 @@ export class SessionRuntime {
         const key = sessionKey(channelId, sessionId);
         if (!this.session(key)) {
           this.awaitingListing.set(key, this.clock() + LAUNCH_LISTING_GRACE_MS);
+          this.armListingCheck(channelId, key, LAUNCH_LISTING_GRACE_MS);
           this.addListedSession(channelId, {
             sessionId, title: pending.title, cwd: pending.cwd ?? '', host: 'cli',
             connectedAt: this.clock(), lastActivityAt: null, busy: null, pendingApprovals: 0, pendingForms: 0,
@@ -827,6 +888,7 @@ export class SessionRuntime {
           this.store.dispatch(titleSet({ id: key, title: pending.title }));
         } else if (this.session(key)?.connection.status !== 'live') {
           this.awaitingListing.set(key, this.clock() + LAUNCH_LISTING_GRACE_MS);
+          this.armListingCheck(channelId, key, LAUNCH_LISTING_GRACE_MS);
           this.store.dispatch(statusSet({ id: key, status: 'connecting' }));
         }
         this.setActive(key);
@@ -920,29 +982,53 @@ export class SessionRuntime {
         this.sendWatch(key, level);
       }
     }
-    const watching = [...this.watches.values()].some((watch) => watch.level !== 'off');
-    if (watching && !this.watchTimer) {
-      this.watchTimer = setInterval(() => {
-        for (const [key, watch] of this.watches) {
-          if (watch.level === 'off' || !this.streamable(key)) continue;
-          void this.send(key, watchRequest(watch.id, watch.level, WATCH_LEASE_MS, this.seenPosition(key)), false).catch(() => {});
-        }
-      }, WATCH_RENEW_MS);
-    } else if (!watching && this.watchTimer) {
-      clearInterval(this.watchTimer);
-      this.watchTimer = null;
+  }
+
+  /** Foreground and background change every session's level: tell each relay right away. */
+  private resendWatches(): void {
+    for (const timer of this.watchCooldowns.values()) clearTimeout(timer);
+    this.watchCooldowns.clear();
+    for (const session of selectAllSessions(this.store.getState())) {
+      if (this.streamable(session.id)) this.sendWatch(session.id, this.watchLevel(session.id));
     }
+  }
+
+  /** The relay no longer holds this watch (it rebound, or the session went away). */
+  private forgetWatch(key: string): void {
+    this.watches.delete(key);
+    this.timers.get(key)?.clear('watch-renew');
+    const cooldown = this.watchCooldowns.get(key);
+    if (cooldown) clearTimeout(cooldown);
+    this.watchCooldowns.delete(key);
   }
 
   private sendWatch(key: string, level: WatchLevel): void {
     const previous = this.watches.get(key);
     const id = previous && !(previous.level === 'off' && level !== 'off') ? previous.id : crypto.randomUUID();
     this.watches.set(key, { id, level });
-    void this.send(key, watchRequest(id, level, WATCH_LEASE_MS, this.seenPosition(key)), false).catch(() => {});
+    void this.send(key, watchRequest(id, level, watchLease(level), this.seenPosition(key)), false).catch(() => {});
+    this.armWatchRenewal(key);
     if (level === 'detail' && previous?.level !== 'detail') {
       this.requestState(key);
       this.requestCatchUp(key);
     }
+  }
+
+  /** Renew the session's watch before its lease lapses; grantedMs is what the relay applied. */
+  private armWatchRenewal(key: string, grantedMs?: number): void {
+    const watch = this.watches.get(key);
+    if (!watch || watch.level === 'off') {
+      this.timers.get(key)?.clear('watch-renew');
+      return;
+    }
+    const level = watch.level;
+    this.timersFor(key).arm('watch-renew', () => {
+      const current = this.watches.get(key);
+      if (!current || current.level !== level || !this.streamable(key)) return;
+      void this.send(key, watchRequest(current.id, level, watchLease(level), this.seenPosition(key)), false)
+        .catch(() => {});
+      this.armWatchRenewal(key);
+    }, watchRenewDelay(level, grantedMs ?? WATCH_LEASES[level].leaseMs));
   }
 
   /** The last catch-up position the user actually viewed, so the laptop can count unseen replies. */
@@ -967,7 +1053,7 @@ export class SessionRuntime {
     this.timersFor(key).arm('catch-up', () => {
       this.catchUpInFlight.delete(key);
       this.requestCatchUp(key);
-    }, WATCH_RENEW_MS);
+    }, CATCH_UP_RETRY_MS);
   }
 
   private applyCatchUpPage(key: string, data: CatchUpPageMsg, live = false): void {
@@ -1131,8 +1217,14 @@ export class SessionRuntime {
         case SUBTYPE.CONTROL.CATCH_UP_PAGE:
           this.applyCatchUpPage(key, message.msg);
           return;
-        case SUBTYPE.CONTROL.WATCH_STATE:
+        case SUBTYPE.CONTROL.WATCH_STATE: {
+          const granted = message.msg;
+          const watch = this.watches.get(key);
+          if (watch && granted.watchId === watch.id && granted.level === watch.level && Number.isFinite(granted.leaseMs)) {
+            this.armWatchRenewal(key, granted.leaseMs);
+          }
           return;
+        }
         case SUBTYPE.CONTROL.LINK_READY:
           // A session may still announce link readiness; answering it is all it needs.
           void this.send(key, linkReady(message.msg), false).catch(() => {});
@@ -1310,7 +1402,7 @@ export class SessionRuntime {
     const stillListed = this.listed.get(session.meta.deviceChannelId)?.has(session.meta.sessionId) === true;
     if (stillListed) {
       this.dismissed.add(key);
-      void this.send(key, watchRequest(this.watches.get(key)?.id ?? crypto.randomUUID(), 'off', WATCH_LEASE_MS), false)
+      void this.send(key, watchRequest(this.watches.get(key)?.id ?? crypto.randomUUID(), 'off'), false)
         .catch(() => {});
     }
     const wasActive = this.activeId() === key;
@@ -1348,13 +1440,19 @@ export class SessionRuntime {
     }));
   }
 
-  /** Closed, unpinned sessions are forgotten after a retention window. */
-  private async sweepEndedSessions(): Promise<void> {
+  /**
+   * Closed, unpinned sessions are forgotten after a retention window, but only once their laptop
+   * has listed what it still runs: a session it lists (or that is live) is never swept.
+   */
+  private async sweepEndedSessions(channelId?: string): Promise<void> {
     const now = this.clock();
     const { sessions } = await loadSessions().catch(() => ({ sessions: [] as SavedSession[] }));
     const active = this.activeId();
     for (const saved of sessions) {
+      if (channelId && saved.deviceChannelId !== channelId) continue;
       if (saved.pinned || saved.key === active || saved.endedAt == null) continue;
+      const listed = this.listed.get(saved.deviceChannelId);
+      if (!listed || listed.has(saved.sessionId)) continue;
       if (now - saved.endedAt <= ENDED_SESSION_RETENTION_MS) continue;
       if (this.session(saved.key)?.connection.status !== 'ended') continue;
       this.dropSession(saved.key);
@@ -1725,12 +1823,14 @@ export class SessionRuntime {
     // visibilitychange, pageshow, online and the Capacitor app event often fire together.
     if (this.foreground && now - this.lastResumeAt < RESUME_DEBOUNCE_MS) return;
     this.lastResumeAt = now;
+    const wasForeground = this.foreground;
     this.foreground = true;
     this.syncStationWatches();
     for (const station of this.stations.values()) station.wake();
-    this.updateWatches();
+    // Coming to the foreground raises the visible chat to detail, which refreshes it.
+    this.resendWatches();
     const active = this.activeId();
-    if (active) {
+    if (active && wasForeground) {
       this.requestState(active);
       this.requestCatchUp(active);
     }
@@ -1744,10 +1844,9 @@ export class SessionRuntime {
   private handleHide = (event?: Event): void => {
     if (event?.type === 'visibilitychange' && document.visibilityState !== 'hidden') return;
     this.foreground = false;
-    for (const timer of this.watchCooldowns.values()) clearTimeout(timer);
-    this.watchCooldowns.clear();
     this.syncStationWatches();
-    this.updateWatches();
+    // In the background no chat is on screen: every session drops to compact, still alerting.
+    this.resendWatches();
     this.devices.backgrounded();
   };
 
@@ -1784,8 +1883,6 @@ export class SessionRuntime {
     this.disposed = true;
     for (const cleanup of this.resumeCleanups) cleanup();
     this.resumeCleanups = [];
-    if (this.watchTimer) clearInterval(this.watchTimer);
-    this.watchTimer = null;
     for (const timer of this.watchCooldowns.values()) clearTimeout(timer);
     this.watchCooldowns.clear();
     for (const timers of this.timers.values()) timers.dispose();

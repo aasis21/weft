@@ -24,6 +24,11 @@ export interface StationWatch {
 /** Background retries back off further than foreground ones: nobody is looking. */
 export const RECONNECT_MAX_BACKGROUND_MS = 5 * 60_000;
 const RECONNECT_BASE_MS = 1_000;
+/**
+ * How long a new link may stay without a snapshot before it is treated as dead. Station holds its
+ * hello reply for about 6 s after a restart so that redialling sessions are included.
+ */
+export const SNAPSHOT_TIMEOUT_MS = 12_000;
 
 export interface StationClientOptions {
   /** Dial the Station and complete the pairing handshake. */
@@ -72,6 +77,7 @@ export class StationClient {
   private pingTimer: ReturnType<typeof setTimeout> | null = null;
   private pongTimer: ReturnType<typeof setTimeout> | null = null;
   private renewTimer: ReturnType<typeof setInterval> | null = null;
+  private snapshotTimer: ReturnType<typeof setTimeout> | null = null;
   private pingSeq = 0;
   private awaitingPong: string | null = null;
   /** Something arrived on the current link, so it is known to work end to end. */
@@ -189,8 +195,10 @@ export class StationClient {
     return channel;
   }
 
+  /** Station accepts phone frames only once its snapshot is out (it denies them during a restart hold). */
   private publish(frame: StationOutboundFrame): Promise<void> {
     if (!this.link) return Promise.reject(new Error('The laptop is offline.'));
+    if (this.state !== 'connected') return Promise.reject(new Error('The laptop is still connecting.'));
     return this.link.send(frame);
   }
 
@@ -255,14 +263,19 @@ export class StationClient {
         if (status === 'disconnected' && link === this.link) this.drop('The connection to the laptop dropped.');
       }),
     ];
-    // Station expects hello first; later sends queue behind it on the channel.
+    // Station expects hello first; later sends queue behind it on the channel. A hello that cannot
+    // be sent, or that gets no snapshot back, leaves a link that only looks alive: redial instead.
     void link.send(stationHello({
       appVersion: this.options.appVersion ?? null,
       activeSessionId: this.watch.activeSessionId,
       foreground: this.watch.foreground,
-    })).catch(() => {});
-    this.setState('connected');
-    for (const handler of [...this.statusHandlers]) handler('connected');
+    })).catch(() => {
+      if (link === this.link) this.drop('Could not greet the laptop.');
+    });
+    this.snapshotTimer = setTimeout(() => {
+      this.snapshotTimer = null;
+      if (link === this.link) this.drop('The laptop did not answer.');
+    }, SNAPSHOT_TIMEOUT_MS);
     this.schedulePing();
     this.armRenewal();
   }
@@ -275,6 +288,8 @@ export class StationClient {
     if (this.pingTimer) clearTimeout(this.pingTimer);
     if (this.pongTimer) clearTimeout(this.pongTimer);
     if (this.renewTimer) clearInterval(this.renewTimer);
+    if (this.snapshotTimer) clearTimeout(this.snapshotTimer);
+    this.snapshotTimer = null;
     this.pingTimer = null;
     this.pongTimer = null;
     this.renewTimer = null;
@@ -308,7 +323,17 @@ export class StationClient {
       this.onPong(frame.id);
       return;
     }
+    if (frame.eventSubtype === STATION_FRAME.SNAPSHOT) this.onSnapshot();
     this.events.stationFrame?.(frame);
+  }
+
+  /** The first snapshot on a link means Station is ready for this phone: only now is it connected. */
+  private onSnapshot(): void {
+    if (this.snapshotTimer) clearTimeout(this.snapshotTimer);
+    this.snapshotTimer = null;
+    if (this.state === 'connected') return;
+    this.setState('connected');
+    for (const handler of [...this.statusHandlers]) handler('connected');
   }
 
   private onSessionFrame(link: StationLink, value: unknown): void {

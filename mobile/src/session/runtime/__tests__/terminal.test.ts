@@ -37,6 +37,8 @@ describe('device terminal runtime', () => {
   const reconnect = async () => {
     client().drop();
     await h.flush();
+    client().emitStation(offerCapabilities(['device-terminal-v1']));
+    await h.flush();
   };
   const ack = (state: Partial<TerminalStateMsg> = {}) => client().emit(terminalState({
     ...live, requestId: requests().at(-1)!.requestId, ...state,

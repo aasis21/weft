@@ -493,6 +493,10 @@ const sessionsSlice = createSlice({
       session.connection.status = action.payload.status;
       session.connection.error = action.payload.error;
       if (action.payload.status !== 'live') session.connection.busy = false;
+      if (action.payload.status !== 'ended') {
+        session.connection.ended = false;
+        session.connection.endedReason = undefined;
+      }
     },
     /** The session closed on the laptop (it left Station's list). */
     endedSet(state, action: PayloadAction<{ id: string; reason?: string }>) {

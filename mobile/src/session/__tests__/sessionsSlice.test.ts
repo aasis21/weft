@@ -117,7 +117,7 @@ describe('sessionsSlice', () => {
     expect(session.connection).toMatchObject({ busy: true, pendingApprovals: 1, pendingForms: 2, ended: false });
   });
 
-  it('ends a session, and an offline status stops the working indicator', () => {
+  it('ends a session, an offline status stops the working indicator, and coming back clears the end', () => {
     let state = sessionsReducer(undefined, sessionAdded(makeSession('s1')));
     state = sessionsReducer(state, envelopeReceived({ id: 'laptop:s1', envelope: B.activity(true) }));
     state = sessionsReducer(state, statusSet({ id: 'laptop:s1', status: 'offline', error: 'Laptop offline' }));
@@ -125,6 +125,9 @@ describe('sessionsSlice', () => {
 
     state = sessionsReducer(state, endedSet({ id: 'laptop:s1', reason: 'Session closed on laptop' }));
     expect(state.entities['laptop:s1']?.connection).toMatchObject({ status: 'ended', ended: true, error: undefined });
+
+    state = sessionsReducer(state, statusSet({ id: 'laptop:s1', status: 'live' }));
+    expect(state.entities['laptop:s1']?.connection).toMatchObject({ status: 'live', ended: false, endedReason: undefined });
 
     state = sessionsReducer(state, archivedSet({ id: 'laptop:s1', on: true }));
     expect(state.entities['laptop:s1']?.connection.archived).toBe(true);

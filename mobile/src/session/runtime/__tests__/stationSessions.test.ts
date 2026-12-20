@@ -5,10 +5,12 @@ import {
   LAUNCH_STATE,
   STATION_FRAME,
   STATION_STATUS,
+  STATION_TIMING,
   stationDenied,
   stationLaunch,
   stationSessions,
   stationStatus,
+  watchState,
 } from '@aasis21/weft-shared';
 import { upsertDevice } from '@/lib/devices';
 import { loadSessions, upsertSession } from '@/lib/sessions';
@@ -82,6 +84,25 @@ describe('session runtime over the Station channel', () => {
       await h.pair('s-a');
       expect(h.byKey(a.key)?.status).toBe('live');
       expect(a.client.sentOfKind('control.watch_request')).toHaveLength(1);
+      expect((await loadSessions()).sessions[0]?.endedAt).toBeUndefined();
+    });
+
+    it('sweeps old closed sessions only once the laptop has listed what still runs', async () => {
+      const longAgo = Date.now() - 3 * 24 * 60 * 60_000;
+      await upsertDevice({ ...fakeStationPairing(LAPTOP), name: 'Desk', savedAt: 1 });
+      await upsertSession({ key: `${LAPTOP}:s-a`, deviceChannelId: LAPTOP, sessionId: 's-a', title: 'A', cwd: null, addedAt: 2, endedAt: longAgo });
+      await upsertSession({ key: `${LAPTOP}:s-b`, deviceChannelId: LAPTOP, sessionId: 's-b', title: 'B', cwd: null, addedAt: 1, endedAt: longAgo });
+
+      await h.init();
+      expect(h.sessions()).toHaveLength(2);
+
+      await h.pair('s-a');
+      await h.flush();
+      expect(h.byKey(`${LAPTOP}:s-a`)?.status).toBe('live');
+      expect(h.byKey(`${LAPTOP}:s-b`)).toBeUndefined();
+      const saved = (await loadSessions()).sessions;
+      expect(saved.map((s) => s.key)).toEqual([`${LAPTOP}:s-a`]);
+      expect(saved[0]?.endedAt).toBeUndefined();
     });
 
     it('shows a session that died without a goodbye as closed, with Resume', async () => {
@@ -121,12 +142,36 @@ describe('session runtime over the Station channel', () => {
       expect(h.snapshot().devices[0]).toMatchObject({ connected: false, stationStatus: STATION_STATUS.WAITING_NETWORK });
       expect(h.byKey(a.key)).toMatchObject({ status: 'offline', error: 'Laptop has no internet' });
 
+      // Redialled, but Station is ready for the phone only once its snapshot is out.
       await vi.advanceTimersByTimeAsync(2_000);
-      expect(h.snapshot().devices[0]?.connected).toBe(true);
-      expect(h.byKey(a.key)?.status).toBe('connecting');
+      expect(h.snapshot().devices[0]).toMatchObject({ connected: false, connecting: true });
 
       await h.snapshotFrom();
+      expect(h.snapshot().devices[0]?.connected).toBe(true);
       expect(h.byKey(a.key)).toMatchObject({ status: 'live' });
+    });
+
+    it('gives a session missing from a reconnect snapshot time to redial before calling it closed', async () => {
+      const a = await h.pair('s-a');
+      const b = await h.pair('s-b');
+      const onlyA = { sessions: [{ sessionId: 's-a', title: '', cwd: '' }] };
+
+      h.station().drop();
+      await h.flush();
+      await h.snapshotFrom(LAPTOP, onlyA);
+      expect(h.byKey(a.key)?.status).toBe('live');
+      expect(h.byKey(b.key)?.status).toBe('connecting');
+      await h.snapshotFrom();
+      expect(h.byKey(b.key)?.status).toBe('live');
+
+      h.station().drop();
+      await h.flush();
+      await h.snapshotFrom(LAPTOP, onlyA);
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(h.byKey(b.key)?.status).toBe('connecting');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(h.byKey(b.key)?.status).toBe('ended');
+      expect(notificationSpies().notifySessionEnded).not.toHaveBeenCalled();
     });
 
     it('queues a prompt typed while the laptop is offline and sends it once it is back', async () => {
@@ -162,6 +207,9 @@ describe('session runtime over the Station channel', () => {
 
       await h.pair('s-a');
       expect(h.byKey(`${LAPTOP}:s-a`)?.status).toBe('live');
+      // A session missing from the first snapshot may still be redialling the restarted Station.
+      expect(h.byKey(`${LAPTOP}:s-b`)?.status).toBe('connecting');
+      await vi.advanceTimersByTimeAsync(10_000);
       expect(h.byKey(`${LAPTOP}:s-b`)?.status).toBe('ended');
     });
   });
@@ -188,6 +236,26 @@ describe('session runtime over the Station channel', () => {
       expect(h.active()).toMatchObject({ status: 'live', meta: { title: 'Summarize the repo' } });
     });
 
+    it('finishes a launch whose result is resent after a reconnect, and ignores repeats', async () => {
+      await h.pair('s-a');
+      const launched = h.manager.startSession(LAPTOP, { folder: 'C:\\repo' });
+      await h.flush();
+      const requestId = String(h.station().stationFrames(STATION_FRAME.START)[0]!.requestId);
+
+      h.station().drop();
+      await h.flush();
+      await h.snapshotFrom();
+      const connected = stationLaunch({ requestId, state: LAUNCH_STATE.CONNECTED, sessionId: 's-new' });
+      h.station().emitStation(connected);
+      await expect(launched).resolves.toEqual({ ok: true, sessionKey: `${LAPTOP}:s-new` });
+
+      h.manager.setActive(`${LAPTOP}:s-a`);
+      h.station().emitStation(connected);
+      h.station().emitStation(stationLaunch({ requestId, state: LAUNCH_STATE.FAILED, message: 'late' }));
+      await h.flush();
+      expect(h.sessions().filter((s) => s.meta.sessionId === 's-new')).toHaveLength(1);
+      expect(h.snapshot().activeId).toBe(`${LAPTOP}:s-a`);
+    });
     it('reports a failed launch with its message', async () => {
       await h.pairLaptop();
       await h.snapshotFrom();
@@ -315,6 +383,75 @@ describe('session runtime over the Station channel', () => {
     expect(h.byKey(b.key)?.needsAttention).toBe(1);
   });
 
+  describe('watching sessions', () => {
+    const watchLevels = (link: ReturnType<RuntimeHarness['station']>, sessionId: string) =>
+      link.session(sessionId).sentOfKind('control.watch_request').map((w) => w.level);
+
+    it('asks every listed session to stream after each snapshot, and keeps removed ones silent', async () => {
+      await h.pair('s-a');
+      await h.pair('s-b');
+      const c = await h.pair('s-c');
+      await h.manager.remove(c.key);
+
+      h.station().drop();
+      await h.flush();
+      await h.snapshotFrom();
+      const link = h.station();
+      expect(watchLevels(link, 's-a')).toEqual(['detail']);
+      expect(watchLevels(link, 's-b')).toEqual(['compact']);
+      expect(watchLevels(link, 's-c')).toEqual(['off']);
+
+      // Station resends its snapshot when it rebinds without the phone redialling.
+      link.session('s-b').clearSent();
+      await h.snapshotFrom();
+      expect(watchLevels(link, 's-b')).toEqual(['compact']);
+    });
+
+    it('drops every session to compact in the background and renews watches every five minutes', async () => {
+      await h.init();
+      const a = await h.pair('s-a');
+      const b = await h.pair('s-b');
+      const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+      await h.flush();
+
+      expect(watchLevels(h.station(), 's-a')).toEqual(['detail', 'compact']);
+      expect(watchLevels(h.station(), 's-b')).toEqual(['compact', 'compact']);
+
+      await vi.advanceTimersByTimeAsync(STATION_TIMING.WATCH_RENEW_MS - 1_000);
+      expect(watchLevels(h.station(), 's-a')).toHaveLength(2);
+      expect(watchLevels(h.station(), 's-b')).toHaveLength(2);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(watchLevels(h.station(), 's-a')).toEqual(['detail', 'compact', 'compact']);
+      expect(watchLevels(h.station(), 's-b')).toEqual(['compact', 'compact', 'compact']);
+      expect(a.client.sentOfKind('control.watch_request').at(-1)?.leaseMs).toBeGreaterThan(STATION_TIMING.WATCH_RENEW_MS);
+
+      visibility.mockReturnValue('visible');
+      document.dispatchEvent(new Event('visibilitychange'));
+      await h.flush();
+      expect(watchLevels(h.station(), 's-a').at(-1)).toBe('detail');
+      expect(watchLevels(h.station(), 's-b').at(-1)).toBe('compact');
+      void b;
+    });
+
+    it('asks detail for 2 minutes renewed every 45 s, compact for 15 minutes, and follows a shorter grant', async () => {
+      const a = await h.pair('s-a');
+      const b = await h.pair('s-b');
+      const watches = (client: typeof a.client) => client.sentOfKind('control.watch_request');
+      expect(watches(a.client).at(-1)).toMatchObject({ level: 'detail', leaseMs: 120_000 });
+      expect(watches(b.client).at(-1)).toMatchObject({ level: 'compact', leaseMs: 900_000 });
+
+      await vi.advanceTimersByTimeAsync(45_000);
+      expect(watches(a.client)).toHaveLength(2);
+      expect(watches(b.client)).toHaveLength(1);
+
+      const compact = watches(b.client).at(-1)!;
+      b.client.emit(watchState(String(compact.watchId), 'compact', 30_000));
+      await h.flush();
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(watches(b.client)).toHaveLength(2);
+    });
+  });
   describe('demo', () => {
     it('runs the in-app demo laptop over the real Station protocol', async () => {
       const real = await vi.importActual<typeof import('@/lib/weftClient')>('@/lib/weftClient');
