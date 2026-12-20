@@ -3,10 +3,9 @@ import type { Transport, TransportDescriptor } from "./transport";
 export declare const PAIR_VERSION: 2;
 export declare const PAIRING_TTL_MS: number;
 
-/** Pairing payload kinds: a normal mirrored session vs an ephemeral `weft` listener. */
-export type PairKind = "session" | "listener";
+/** Pairing payload kind. Every payload pairs the phone with a Station (device pairing). */
+export type PairKind = "listener";
 export declare const PAIR_KIND: {
-  readonly SESSION: "session";
   readonly LISTENER: "listener";
 };
 
@@ -16,7 +15,7 @@ export interface PairingPayload {
   pub: string;
   /** Which transport + endpoint the phone should connect with. Laptop-resolved, non-secret. */
   transport: TransportDescriptor;
-  /** Absent for normal sessions; "listener" marks a `weft` spawn-capable device. */
+  /** Always "listener" when built by Station; a payload without it is still accepted. */
   kind?: PairKind;
   /** The laptop's Weft version at pairing time, surfaced on the phone's Settings page. Optional —
    *  older laptops (or QRs minted before this field) omit it. */
@@ -39,7 +38,6 @@ export declare function buildPairingPayload(opts: {
   channelId: string;
   publicKeyB64: string;
   transport: TransportDescriptor;
-  kind?: PairKind;
   appVersion?: string;
   pairingToken?: string;
   expiresAt?: number;

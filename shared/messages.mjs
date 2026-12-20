@@ -15,15 +15,6 @@
 //
 // Zero dependencies on purpose: importable as-is by the Node extension and the browser app.
 
-import { LABELS as HEALTH_LABELS, REASONS as HEALTH_REASONS } from "./sessionHealth.mjs";
-
-/**
- * Application protocol version carried by `channel_up` and `update_required`. Separate from the
- * pairing handshake's PAIR_VERSION. Version 3 has no adapters: a peer on any other version gets an
- * explicit `update_required` instead of a silent mismatch.
- */
-export const PROTOCOL_VERSION = 3;
-
 /**
  * Top-level event types. Each is ALSO the transport topic the message publishes/subscribes on,
  * so there is no separate kind->event lookup to keep in sync — `eventType` is just a field.
@@ -44,10 +35,8 @@ export const DEVICE_CAPABILITY = Object.freeze({
   TERMINAL_V1: "device-terminal-v1",
   CLIPBOARD_V1: "device-clipboard-v1",
   KEEP_AWAKE_V1: "device-keep-awake-v1",
-  SESSION_ACTIVATION_V1: "session-activation-v1",
 });
 
-export const LIFECYCLE_MESSAGE_MAX_BYTES = 64 * 1024;
 export const CLIPBOARD_MAX_BYTES = 64 * 1024;
 export const KEEP_AWAKE_MIN_MS = 15 * 60 * 1000;
 export const KEEP_AWAKE_MAX_MS = 8 * 60 * 60 * 1000;
@@ -100,9 +89,6 @@ export const SUBTYPE = Object.freeze({
     CATCH_UP_REQUEST: "catch_up_request",
     CATCH_UP_PAGE: "catch_up_page",
     CHANNEL_UP: "channel_up",
-    // both directions, session link: end-to-end ready after handlers attach (ext first, phone
-    // replies), then catch-up. Fenced by linkGeneration.
-    LINK_READY: "link_ready",
     WORKSPACE_REQUEST: "workspace_request",
     WORKSPACE_RESULT: "workspace_result",
     SESSION_META: "session_meta",
@@ -122,48 +108,15 @@ export const SUBTYPE = Object.freeze({
     RECENT_TURNS: "recent_turns",
     STATE_REQUEST: "state_request",
     STATE_SNAPSHOT: "state_snapshot",
-    // --- phone-launched sessions (#156): talk to a `weft` listener over its paired channel ---
-    // phone -> listener: give me your registered projects (sent right after pairing).
-    PROJECT_LIST_REQUEST: "project_list_request",
-    // listener -> phone: the machine's registered projects + the listener's display name.
-    PROJECT_LIST: "project_list",
-    // --- phone-driven resume of an existing CLI session (#resume) -----------
-    // phone -> listener: give me the machine's recent resumable Copilot sessions (from the CLI
-    // session store), so the phone can offer a "Resume a session" list. On-demand only (viewed
-    // occasionally, and the store is large + high-churn) — never pushed on bind like PROJECT_LIST.
+    // phone -> Station: the machine's recent resumable Copilot sessions (from the CLI session
+    // store), so the phone can offer a "Resume a session" list. On-demand only.
     SESSION_LIST_REQUEST: "session_list_request",
-    // listener -> phone: the machine's recent resumable sessions (newest-first, capped), each
+    // Station -> phone: the machine's recent resumable sessions (newest-first, capped), each
     // `{ sessionId, title, cwd, repository, branch, updatedAt }`. Sessions whose cwd no longer
     // exists are filtered out (a resume needs a valid working directory).
     SESSION_LIST: "session_list",
-    // Protocol v3 open requests: the phone names a target; Station picks activate/resume/start.
-    OPEN_SESSION: "open_session",
-    LIFECYCLE_STATUS_REQUEST: "lifecycle_status_request",
-    LIFECYCLE_STATUS: "lifecycle_status",
-    TAKEOVER_CONFIRM: "takeover_confirm",
-    LIFECYCLE_CANCEL: "lifecycle_cancel",
-    // phone -> Station: how is this session? Station -> phone: the shared sessionHealth() verdict.
-    SESSION_HEALTH_REQUEST: "session_health_request",
-    SESSION_HEALTH: "session_health",
-    // Station -> phone: the laptop's reachable address (Dev Tunnel) changed.
-    ENDPOINT_UPDATE: "endpoint_update",
-    // either direction: the peer speaks another protocol version; one side must update Weft.
-    UPDATE_REQUIRED: "update_required",
-    // Pre-v3 wire names. Nothing sends them any more and they have no builders: they are recognized
-    // only so the side that receives one can tell its user which end needs updating.
-    // pre-v3 phone -> Station launch requests (replaced by OPEN_SESSION):
-    SPAWN_SESSION: "spawn_session",
-    RESUME_SESSION: "resume_session",
-    // pre-v3 Station -> phone launch replies (replaced by LIFECYCLE_STATUS):
-    SPAWN_PAIRING: "spawn_pairing",
-    SPAWN_RESULT: "spawn_result",
-    LAUNCH_STATUS: "launch_status",
     // phone -> listener: forget this device (the listener stops / drops the binding).
     FORGET_DEVICE: "forget_device",
-    // listener -> phone: proactive liveness beat for the DEVICE (not a session) channel, sent on an
-    // interval independent of PROJECT_LIST request/reply. Lets the phone detect a dead/hung listener
-    // process even though the underlying transport still reports "connected" (see deviceHeartbeat()).
-    DEVICE_HEARTBEAT: "device_heartbeat",
     DEVICE_MONITOR_START: "device_monitor_start",
     DEVICE_MONITOR_STOP: "device_monitor_stop",
     DEVICE_SNAPSHOT: "device_snapshot",
@@ -185,166 +138,20 @@ export const SUBTYPE = Object.freeze({
     // (session.rpc.commands.invoke). The set of allowed commands lives in commands.mjs; the
     // extension re-validates against it before running. { name, input? }.
     INVOKE_COMMAND: "invoke_command",
-    // --- laptop-initiated /weft sessions offered through a running station (#offer) ---
-    // listener -> phone: the set of in-session `/weft` sessions currently waiting to be adopted by
-    // the paired phone (each carries its own SESSION pairing payload). Sent right after PROJECT_LIST
-    // on (re)connect and again whenever the on-disk pending set changes. The mirror image of
-    // OPEN_SESSION: there the phone asks the station to open a session; here a session the user
-    // started at the terminal advertises itself to the already-paired phone (see sessionOffers()).
-    SESSION_OFFERS: "session_offers",
-    // phone -> listener: the phone has adopted (paired to) an offered session, so the station can
-    // drop it from its advertised set. Idempotent; carries the offered session's channelId.
-    SESSION_CLAIMED: "session_claimed",
   }),
   PAIR: Object.freeze({ HELLO: "hello", CHALLENGE: "challenge", PROOF: "proof", ACK: "ack" }),
 });
 
 /** Session modes the phone can request. (Applied best-effort by the extension; see spike.) */
 export const MODES = Object.freeze(["interactive", "plan", "autopilot"]);
-/** v3 open-request stages, in order (`awaiting-confirmation` only for a takeover). */
-export const OPEN_STAGES = Object.freeze([
-  "accepted",
-  "resolving",
-  "awaiting-confirmation",
-  "dispatching",
-  "awaiting-runtime",
-  "preparing-link",
-]);
-/** v3 terminal outcomes; `null` while the request is still in progress. */
-export const OPEN_OUTCOMES = Object.freeze(["done", "failed", "cancelled", "outcome-unknown"]);
-/** Why a request failed or is waiting; `null` when there is nothing to explain. */
-export const OPEN_REASONS = Object.freeze([
-  "invalid-request",
-  "not-found",
-  "owner-unknown",
-  "controller-conflict",
-  "takeover-stale",
-  "update-required",
-  "config-error",
-  "launch-failed",
-  "runtime-unavailable",
-  "link-failed",
-  "timeout",
-  "internal-error",
-]);
-/** The mechanism Station chose; reported in `result.action`, never requested by the phone. */
-export const OPEN_ACTIONS = Object.freeze(["activate", "repair", "resume", "start", "takeover"]);
 
 const now = () => Date.now();
-const textEncoder = new TextEncoder();
 
 /**
  * Build the type-agnostic part of an envelope. Identity (channelId/sessionId/senderId/senderName)
  * is stamped later by SecureChannel on send, so callers never pass it.
  */
 const envelope = (eventType, eventSubtype, msg = {}) => ({ eventType, eventSubtype, msg, ts: now() });
-
-function lifecycleEnvelope(eventSubtype, msg) {
-  const result = envelope(EVENT_TYPE.CONTROL, eventSubtype, msg);
-  if (textEncoder.encode(JSON.stringify(result)).byteLength > LIFECYCLE_MESSAGE_MAX_BYTES) {
-    throw new RangeError("too-large");
-  }
-  return result;
-}
-
-const nonEmptyString = (value) => typeof value === "string" && value.trim() ? value.trim() : null;
-const lifecycleRevision = (value) => Number.isSafeInteger(value) && value >= 0 ? value : 0;
-function canonicalJson(value) {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (value && typeof value === "object") {
-    return `{${Object.keys(value).sort().map((key) =>
-      `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
-  }
-  return JSON.stringify(value);
-}
-
-async function sha256Hex(text) {
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", textEncoder.encode(text));
-  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-function normalizeRequestTarget(target) {
-  const sessionId = nonEmptyString(target?.sessionId);
-  if (sessionId) {
-    const storeAuthority = nonEmptyString(target.storeAuthority);
-    return storeAuthority ? { sessionId, storeAuthority } : { sessionId };
-  }
-  return { project: nonEmptyString(target?.project) ?? "" };
-}
-
-/** Normalize a v3 `open_session` payload (phone-built or received by Station). */
-export function normalizeOpenRequest(request = {}) {
-  const options = request?.options ?? {};
-  return {
-    requestId: nonEmptyString(request?.requestId) ?? "",
-    target: normalizeRequestTarget(request?.target),
-    options: {
-      permissionMode: options.permissionMode === "allow-all" ? "allow-all" : "default",
-      title: nonEmptyString(options.title),
-    },
-  };
-}
-
-/** Idempotency fingerprint of a v3 open request: sha256(target | options | requester), hex. */
-export async function openRequestFingerprint(request, requester = null) {
-  const normalized = normalizeOpenRequest(request?.msg ?? request);
-  return sha256Hex(canonicalJson({
-    target: normalized.target,
-    options: normalized.options,
-    requester: nonEmptyString(requester),
-  }));
-}
-
-function normalizeOpenChallenge(challenge) {
-  if (!challenge || typeof challenge !== "object") return null;
-  const challengeId = nonEmptyString(challenge.challengeId);
-  const runtimeId = nonEmptyString(challenge.runtimeId);
-  if (!challengeId || !runtimeId) return null;
-  const controllerName = nonEmptyString(challenge.controllerName);
-  return {
-    challengeId,
-    runtimeId,
-    controllerRevision: lifecycleRevision(challenge.controllerRevision),
-    ...(controllerName ? { controllerName } : {}),
-  };
-}
-
-// Whitelisted so private handoff material (identity files, capabilities) can never leak to a phone.
-function normalizeOpenResult(result) {
-  if (!result || typeof result !== "object") return null;
-  const text = (key) => {
-    const value = nonEmptyString(result[key]);
-    return value ? { [key]: value } : {};
-  };
-  const challenge = normalizeOpenChallenge(result.challenge);
-  const normalized = {
-    ...(OPEN_ACTIONS.includes(result.action) ? { action: result.action } : {}),
-    ...text("sessionId"),
-    ...text("storeAuthority"),
-    ...text("runtimeId"),
-    ...(Number.isSafeInteger(result.pid) && result.pid > 0 ? { pid: result.pid } : {}),
-    ...text("name"),
-    ...(result.payload && typeof result.payload === "object" ? { payload: result.payload } : {}),
-    ...(challenge ? { challenge } : {}),
-    ...(result.mayBeRunning === true ? { mayBeRunning: true } : {}),
-    ...text("message"),
-  };
-  return Object.keys(normalized).length > 0 ? normalized : null;
-}
-
-function normalizeOpenStatus(status = {}) {
-  const reason = status?.reason;
-  return {
-    requestId: nonEmptyString(status?.requestId) ?? "",
-    revision: lifecycleRevision(status?.revision),
-    stage: OPEN_STAGES.includes(status?.stage) ? status.stage : "accepted",
-    outcome: OPEN_OUTCOMES.includes(status?.outcome) ? status.outcome : null,
-    reason: reason == null ? null : OPEN_REASONS.includes(reason) ? reason : "internal-error",
-    result: normalizeOpenResult(status?.result),
-  };
-}
-
-const HEALTH_OBSERVERS = Object.freeze(["station", "phone", "session"]);
 
 // ---- factories (ext -> phone : stream) -------------------------------------
 export const assistantMessage = (content, messageId) =>
@@ -450,7 +257,6 @@ export const elicitationComplete = (requestId, action) =>
 // ---- factories (control) ---------------------------------------------------
 export const ATTENTION_CAPABILITY = "attention-v1";
 export const WATCH_LEASE_MS = 60_000;
-export const WATCH_RENEW_MS = 20_000;
 export const WATCH_COOLDOWN_MS = 5_000;
 /**
  * Phone -> ext: how closely the phone is watching this session. `seenPosition` is the phone's last
@@ -474,26 +280,12 @@ export const catchUpPage = (items, epoch, cursor, hasMore = false, gap = false) 
   envelope(EVENT_TYPE.CONTROL, SUBTYPE.CONTROL.CATCH_UP_PAGE, { items, epoch, cursor, hasMore, gap });
 
 /**
- * Ext -> phone: the channel is live. channelId/sessionId now travel on the ENVELOPE (stamped by the
- * channel), so this only carries the session's cwd + CLI chat title (summary), the protocol version
- * (a phone on another version answers with update_required) and, from protocol v3, the
- * `linkGeneration` so the phone can drop messages from an older link.
+ * Ext -> phone: the channel is live. channelId/sessionId travel on the ENVELOPE (stamped by the
+ * channel), so this only carries the session's cwd, CLI chat title (summary) and capabilities.
  */
-export const channelUp = (cwd, title, capabilities, linkGeneration = null) =>
+export const channelUp = (cwd, title, capabilities) =>
   envelope(EVENT_TYPE.CONTROL, SUBTYPE.CONTROL.CHANNEL_UP, {
     cwd, title, ...(capabilities ? { capabilities } : {}),
-    protocolVersion: PROTOCOL_VERSION,
-    ...(Number.isSafeInteger(linkGeneration) && linkGeneration > 0 ? { linkGeneration } : {}),
-  });
-/**
- * Both directions on the session link: handlers are attached and this end is ready. The extension
- * sends it after the handshake; the phone replies with the same generation; then catch-up runs.
- * Generations start at 1, so a malformed value (coerced to 0) never matches a live link.
- */
-export const linkReady = ({ linkGeneration, controllerRevision } = {}) =>
-  envelope(EVENT_TYPE.CONTROL, SUBTYPE.CONTROL.LINK_READY, {
-    linkGeneration: lifecycleRevision(linkGeneration),
-    controllerRevision: lifecycleRevision(controllerRevision),
   });
 /** Lightweight, post-start metadata refresh (ext -> phone): the latest CLI title (and cwd). */
 export const sessionMeta = (title, cwd) =>
@@ -582,36 +374,7 @@ export const stateSnapshot = ({
     ...(capabilities ? { capabilities } : {}),
   });
 
-// ---- factories (phone-launched sessions #156, all ride CONTROL) ------------
-/** Phone -> listener: request the machine's registered projects (sent right after pairing). */
-export const projectListRequest = () =>
-  envelope(EVENT_TYPE.CONTROL, SUBTYPE.CONTROL.PROJECT_LIST_REQUEST, {});
-/**
- * Listener -> phone: the machine's registered projects + the listener's display name. `projects`
- * is `[{ name, path, isDefault }]` (path is informational for the phone; selection is by name).
- * `deviceId` (optional) is a STABLE, NON-SECRET id the listener persists across `weft start`
- * restarts (see extension/src/deviceIdentity.mjs) so the phone can recognize "same laptop" even
- * though its ephemeral pairing `channelId`/keypair are freshly minted every run (by design, for
- * forward secrecy — see docs/pairing.md). Never derived from or tied to any cryptographic key.
- */
-export const projectList = (
-  projects,
-  deviceName,
-  deviceId,
-  capabilities = null,
-  defaultPermissionMode = "default",
-  appVersion = null,
-) =>
-  envelope(EVENT_TYPE.CONTROL, SUBTYPE.CONTROL.PROJECT_LIST, {
-    projects: Array.isArray(projects) ? projects : [],
-    deviceName: deviceName ?? null,
-    deviceId: deviceId ?? null,
-    ...(Array.isArray(capabilities)
-      ? { capabilities: capabilities.filter((value) => typeof value === "string" && value) }
-      : {}),
-    defaultPermissionMode: defaultPermissionMode === "allow-all" ? "allow-all" : "default",
-    ...(typeof appVersion === "string" && appVersion ? { appVersion } : {}),
-  });
+// ---- factories (saved sessions and device, all ride CONTROL) ---------------
 /** Phone -> listener: request the machine's recent resumable CLI sessions (on-demand; not pushed on
  *  bind). Optional `limit` is clamped by the listener to SESSION_LIST_MAX. Optional `cwd` narrows the
  *  query to one folder *before* the cap applies — without it a busy folder's history is invisible
@@ -626,7 +389,7 @@ export const sessionListRequest = (limit = null, cwd = null, sort = "activity", 
 /**
  * Listener -> phone: the machine's recent resumable sessions, newest-first. Each entry is
  * `{ sessionId, title, cwd, repository, branch, updatedAt }` — `sessionId` is the CLI session UUID
- * the phone passes back as an openSession() `{ sessionId }` target (and dedupes live cards on);
+ * the phone passes back in a Station `resume` frame (and dedupes live cards on);
  * `title` is the CLI-derived chat summary (falling back to the cwd basename); `repository`/`branch`
  * are null when unknown;
  * `updatedAt` is epoch ms of the session's last activity (for "2h ago" sorting/labels). Malformed
@@ -669,107 +432,9 @@ export const sessionList = (sessions, folders = null, scope = {}) =>
         }
       : {}),
   });
-/**
- * Phone -> Station (protocol v3): open a session by TARGET only. `target` is `{ project }` for a
- * new session or `{ sessionId, storeAuthority? }` for an existing one; Station decides whether to
- * activate, repair, resume, start or ask for a takeover. `requestId` is the idempotency key.
- */
-export const openSession = ({ requestId, target, options } = {}) =>
-  lifecycleEnvelope(SUBTYPE.CONTROL.OPEN_SESSION, normalizeOpenRequest({ requestId, target, options }));
-
-/** Phone -> Station: inspect one previously accepted open request. */
-export const lifecycleStatusRequest = (requestId) =>
-  lifecycleEnvelope(SUBTYPE.CONTROL.LIFECYCLE_STATUS_REQUEST, {
-    requestId: nonEmptyString(requestId) ?? "",
-  });
-
-/** Station -> phone: one revisioned snapshot of an open request (protocol v3). */
-export const lifecycleStatus = (status) =>
-  lifecycleEnvelope(SUBTYPE.CONTROL.LIFECYCLE_STATUS, normalizeOpenStatus(status));
-
-/**
- * Phone -> Station: confirm the exact takeover challenge shown to the user. The challenge (in
- * `result.challenge`) binds runtimeId + controllerRevision; `revision` fences a stale prompt.
- */
-export const takeoverConfirm = (requestId, challengeId, revision) =>
-  lifecycleEnvelope(SUBTYPE.CONTROL.TAKEOVER_CONFIRM, {
-    requestId: nonEmptyString(requestId) ?? "",
-    challengeId: nonEmptyString(challengeId) ?? "",
-    revision: lifecycleRevision(revision),
-  });
-
-/** Phone -> Station: cancel a request if the supplied revision is still current. */
-export const lifecycleCancel = (requestId, revision = null) =>
-  lifecycleEnvelope(SUBTYPE.CONTROL.LIFECYCLE_CANCEL, {
-    requestId: nonEmptyString(requestId) ?? "",
-    ...(Number.isSafeInteger(revision) && revision >= 0 ? { revision } : {}),
-  });
-
-/** Keep the latest snapshot for one request; stale or duplicate revisions never replace it. */
-export function latestLifecycleStatus(current, candidate) {
-  const currentStatus = current?.msg ?? current;
-  const candidateStatus = candidate?.msg ?? candidate;
-  if (!candidateStatus || typeof candidateStatus !== "object") return current;
-  if (!currentStatus || typeof currentStatus !== "object") return candidate;
-  if (currentStatus.requestId !== candidateStatus.requestId) return candidate;
-  return lifecycleRevision(candidateStatus.revision) > lifecycleRevision(currentStatus.revision)
-    ? candidate
-    : current;
-}
-
-/** Phone -> Station: ask for the health of one session (answered with session_health). */
-export const sessionHealthRequest = (sessionId) =>
-  envelope(EVENT_TYPE.CONTROL, SUBTYPE.CONTROL.SESSION_HEALTH_REQUEST, {
-    sessionId: nonEmptyString(sessionId) ?? "",
-  });
-
-/**
- * Station -> phone: one sessionHealth() verdict. Unknown labels become `stalled` and unknown
- * reasons `null`, so a phone never renders a state it has no copy for.
- */
-export const sessionHealthMsg = ({ sessionId, label, reason = null, freshAt = null, observer = "station", runtimeId = null } = {}) =>
-  envelope(EVENT_TYPE.CONTROL, SUBTYPE.CONTROL.SESSION_HEALTH, {
-    sessionId: nonEmptyString(sessionId) ?? "",
-    label: HEALTH_LABELS.includes(label) ? label : "stalled",
-    reason: HEALTH_REASONS.includes(reason) ? reason : null,
-    freshAt: Number.isFinite(freshAt) ? freshAt : null,
-    observer: HEALTH_OBSERVERS.includes(observer) ? observer : "station",
-    ...(nonEmptyString(runtimeId) ? { runtimeId: runtimeId.trim() } : {}),
-  });
-
-/** Station -> phone: the laptop's reachable endpoint changed (Dev Tunnel address rotation). */
-export const endpointUpdate = ({ endpointRevision, descriptor } = {}) =>
-  envelope(EVENT_TYPE.CONTROL, SUBTYPE.CONTROL.ENDPOINT_UPDATE, {
-    endpointRevision: lifecycleRevision(endpointRevision),
-    descriptor: descriptor && typeof descriptor === "object" && typeof descriptor.kind === "string"
-      ? { ...descriptor }
-      : null,
-  });
-
-/**
- * Either direction: the peer speaks another protocol version. `side` names who must update
- * ("laptop" | "phone"); `peerVersion` is what the peer advertised (null when it sent none).
- */
-export const updateRequired = ({ minVersion = PROTOCOL_VERSION, peerVersion = null, side } = {}) =>
-  envelope(EVENT_TYPE.CONTROL, SUBTYPE.CONTROL.UPDATE_REQUIRED, {
-    minVersion: Number.isSafeInteger(minVersion) && minVersion > 0 ? minVersion : PROTOCOL_VERSION,
-    peerVersion: Number.isSafeInteger(peerVersion) && peerVersion >= 0 ? peerVersion : null,
-    side: side === "phone" ? "phone" : "laptop",
-  });
 /** Phone -> listener: forget this device; the listener stops (or drops its phone binding). */
 export const forgetDevice = () =>
   envelope(EVENT_TYPE.CONTROL, SUBTYPE.CONTROL.FORGET_DEVICE, {});
-/**
- * Listener -> phone: proactive liveness beat for the DEVICE channel (distinct from the per-session
- * heartbeat()). Sent on an interval whether or not the phone has asked for anything, so a hung or
- * crashed `weft` process shows as offline even if the underlying transport still reports
- * "connected". `deviceId` is the same stable, non-secret id carried in projectList().
- */
-export const deviceHeartbeat = (deviceId = null, appVersion = null) =>
-  envelope(EVENT_TYPE.CONTROL, SUBTYPE.CONTROL.DEVICE_HEARTBEAT, {
-    deviceId: deviceId ?? null,
-    ...(typeof appVersion === "string" && appVersion ? { appVersion } : {}),
-  });
 
 // Terminal payloads remain private to the terminal consumers, not the diagnostic event log.
 // Receivers validate action-specific fields before any PTY or rendering operation.
@@ -910,37 +575,6 @@ export const invokeCommand = (name, input) =>
   envelope(EVENT_TYPE.CONTROL, SUBTYPE.CONTROL.INVOKE_COMMAND, {
     name: typeof name === "string" ? name : "",
     ...(typeof input === "string" && input.length > 0 ? { input } : {}),
-  });
-
-/**
- * Listener -> phone: the in-session `/weft` sessions currently waiting to be adopted by the paired
- * phone. Each offer is `{ channelId, name, cwd, payload }`, where `payload` is a buildPairingPayload()
- * result for that session's own SESSION channel — so the phone pairs to it digitally (no QR), the
- * same way it consumes the `result.payload` of a lifecycleStatus(). `channelId` (also present inside `payload`) is the stable key
- * the phone dedupes on and echoes back in sessionClaimed(). Non-`{channelId, payload}` entries are
- * dropped so a malformed offer can never wedge the phone.
- */
-export const sessionOffers = (offers) =>
-  envelope(EVENT_TYPE.CONTROL, SUBTYPE.CONTROL.SESSION_OFFERS, {
-    offers: (Array.isArray(offers) ? offers : [])
-      .filter((o) => o && typeof o.channelId === "string" && o.payload)
-      .map((o) => ({
-        channelId: o.channelId,
-        name: typeof o.name === "string" && o.name.length > 0 ? o.name : null,
-        cwd: typeof o.cwd === "string" && o.cwd.length > 0 ? o.cwd : null,
-        payload: o.payload,
-      })),
-  });
-
-/**
- * Phone -> listener: the phone has adopted (paired to) an offered session, so the station drops it
- * from its advertised set and stops re-offering it. Idempotent — a claim for an unknown/already-
- * removed channelId is a no-op on the station. `channelId` is the offered session's channel.
- */
-export const sessionClaimed = (channelId, requestId = null) =>
-  envelope(EVENT_TYPE.CONTROL, SUBTYPE.CONTROL.SESSION_CLAIMED, {
-    channelId: typeof channelId === "string" ? channelId : "",
-    ...(typeof requestId === "string" && requestId ? { requestId } : {}),
   });
 
 /** Minimal structural validation of a decrypted envelope (kept dependency-free). */

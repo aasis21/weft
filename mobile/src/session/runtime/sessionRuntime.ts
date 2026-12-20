@@ -13,7 +13,6 @@ import {
   forgetDevice as forgetDeviceMessage,
   interrupt,
   invokeCommand,
-  linkReady,
   modeChange,
   modelSet,
   parsePairingPayload,
@@ -1225,10 +1224,6 @@ export class SessionRuntime {
           }
           return;
         }
-        case SUBTYPE.CONTROL.LINK_READY:
-          // A session may still announce link readiness; answering it is all it needs.
-          void this.send(key, linkReady(message.msg), false).catch(() => {});
-          return;
         case SUBTYPE.CONTROL.WORKSPACE_RESULT:
           this.workspaceClients.get(key)?.receive(message.msg);
           return;

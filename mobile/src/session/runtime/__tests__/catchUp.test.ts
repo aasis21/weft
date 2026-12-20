@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { makeRuntime, type RuntimeHarness } from '@/test/helpers/runtimeHarness';
 import {
-  ATTENTION_CAPABILITY, WATCH_RENEW_MS, WATCH_COOLDOWN_MS,
+  ATTENTION_CAPABILITY, STATION_TIMING, WATCH_COOLDOWN_MS,
   channelUp, stateSnapshot, sessionStatus, catchUpPage, assistantMessage, toolStart, toolComplete,
   approvalRequest, watchRequest, watchState, catchUpRequest, isValidEnvelope,
 } from '@aasis21/weft-shared';
@@ -41,7 +41,7 @@ describe('watch levels and catch-up', () => {
     await vi.advanceTimersByTimeAsync(WATCH_COOLDOWN_MS);
     expect(second.client.sentOfKind('control.watch_request').at(-1)?.level).toBe('compact');
     expect(second.client.sentOfKind('control.watch_request').at(-1)).toMatchObject({ seenEpoch: null, seenCursor: 0 });
-    await vi.advanceTimersByTimeAsync(WATCH_RENEW_MS);
+    await vi.advanceTimersByTimeAsync(STATION_TIMING.WATCH_RENEW_MS);
     expect(first.client.sentOfKind('control.watch_request').at(-1)?.level).toBe('detail');
     expect(second.client.sentOfKind('control.watch_request').at(-1)?.level).toBe('compact');
     expect(second.client.sentOfKind('control.catch_up_request')).toHaveLength(0);

@@ -1,5 +1,5 @@
 import {
-  SecureChannel, EVENT_TYPE, SUBTYPE, DEVICE_CAPABILITY, PAIR_KIND, LAUNCH_STATE, STATION_FRAME, STATION_STATUS,
+  SecureChannel, EVENT_TYPE, SUBTYPE, DEVICE_CAPABILITY, LAUNCH_STATE, STATION_FRAME, STATION_STATUS,
   _resetLocalBus, buildPairingPayload, createPairingGate, createLocalTransport, generateKeyPair,
   parseSessionFrame, parseStationFrame, randomChannelId, sessionFrame, stationLaunch, stationPong, stationSnapshot,
   waitForPeer, terminalState, terminalSnapshot, terminalOutput,
@@ -51,7 +51,7 @@ export async function startDemoStation(): Promise<DemoStation> {
   const keys = await generateKeyPair();
   const transport = createLocalTransport({ channelId });
   const payload = buildPairingPayload({
-    channelId, publicKeyB64: keys.publicKeyB64, transport: { kind: 'local' }, kind: PAIR_KIND.LISTENER,
+    channelId, publicKeyB64: keys.publicKeyB64, transport: { kind: 'local' },
   });
   const peer = waitForPeer({
     transport, keyPair: keys, timeoutMs: 10_000, connect: false, channelId,

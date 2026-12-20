@@ -85,13 +85,13 @@ describe('StationClient', () => {
 
     const snapshot = stationSnapshot({ stationVersion: '0.3.0', deviceName: 'Laptop', status: 'online' });
     link().emitStation(snapshot);
-    link().emit(B.deviceHeartbeat());
+    link().emit(B.sessionList([]));
     link().emitTopic('session', sessionFrame('s1', B.assistantMessage('for s1', 'm1')));
     link().emitTopic('session', sessionFrame('s3', B.assistantMessage('for nobody', 'm3')));
     link().emitTopic('session', { eventType: 'session', routeSessionId: 's2', message: { eventType: 'stream' } });
 
     expect(events.stationFrame).toHaveBeenCalledWith(expect.objectContaining({ eventSubtype: STATION_FRAME.SNAPSHOT }));
-    expect(events.control).toHaveBeenCalledWith(expect.objectContaining({ eventSubtype: 'device_heartbeat' }));
+    expect(events.control).toHaveBeenCalledWith(expect.objectContaining({ eventSubtype: 'session_list' }));
     expect(s1).toHaveBeenCalledTimes(1);
     expect(s1.mock.calls[0]![0]).toMatchObject({ eventSubtype: 'assistant_message', msg: { content: 'for s1' } });
     expect(s2).not.toHaveBeenCalled();

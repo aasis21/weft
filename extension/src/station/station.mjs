@@ -19,7 +19,6 @@ import {
   DEVICE_CAPABILITY,
   EVENT_TYPE,
   LAUNCH_STATE,
-  PAIR_KIND,
   PAIRING_TTL_MS,
   STATION_FRAME,
   STATION_STATUS,
@@ -349,7 +348,6 @@ export function createStation({
       channelId: pairing.channelId,
       publicKeyB64: pairing.keyPair.publicKeyB64,
       transport: network.descriptor(),
-      kind: PAIR_KIND.LISTENER,
       appVersion: resolveVersion(),
       expiresAt: Date.now() + pairingTtlMs,
     });

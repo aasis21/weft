@@ -1,16 +1,6 @@
 // Type definitions for the Weft standardized event-envelope protocol.
 
 import type { HistoryItem } from "./history";
-import type { PairingPayload } from "./pairing";
-import type { SessionHealthLabel, SessionHealthObserver, SessionHealthReason } from "./sessionHealth";
-import type { TransportDescriptor } from "./transport";
-
-/**
- * Application protocol version (v3). Carried by `channel_up` and `update_required`; distinct from
- * the pairing handshake's PAIR_VERSION (still 2). No adapters: any other version gets
- * `update_required`.
- */
-export const PROTOCOL_VERSION: 3;
 
 /** Top-level event type — also the transport topic the message travels on. */
 export type EventType =
@@ -47,10 +37,8 @@ export const DEVICE_CAPABILITY: {
   readonly TERMINAL_V1: "device-terminal-v1";
   readonly CLIPBOARD_V1: "device-clipboard-v1";
   readonly KEEP_AWAKE_V1: "device-keep-awake-v1";
-  readonly SESSION_ACTIVATION_V1: "session-activation-v1";
 };
 
-export const LIFECYCLE_MESSAGE_MAX_BYTES: number;
 export type DeviceUtilityCode = "ok" | "invalid-request" | "too-large" | "unsupported" | "unavailable" | "timeout" | "lease-mismatch";
 export const DEVICE_UTILITY_CODES: readonly DeviceUtilityCode[];
 export const CLIPBOARD_MAX_BYTES: number;
@@ -82,8 +70,6 @@ export const SUBTYPE: {
     readonly CATCH_UP_REQUEST: "catch_up_request";
     readonly CATCH_UP_PAGE: "catch_up_page";
     readonly CHANNEL_UP: "channel_up";
-    /** v3, both directions on the session link: end-to-end ready after handlers attach. */
-    readonly LINK_READY: "link_ready";
     readonly WORKSPACE_REQUEST: "workspace_request";
     readonly WORKSPACE_RESULT: "workspace_result";
     readonly SESSION_META: "session_meta";
@@ -99,33 +85,9 @@ export const SUBTYPE: {
     readonly RECENT_TURNS: "recent_turns";
     readonly STATE_REQUEST: "state_request";
     readonly STATE_SNAPSHOT: "state_snapshot";
-    readonly PROJECT_LIST_REQUEST: "project_list_request";
-    readonly PROJECT_LIST: "project_list";
     readonly SESSION_LIST_REQUEST: "session_list_request";
     readonly SESSION_LIST: "session_list";
-    /** v3: target-only open request (phone -> Station). */
-    readonly OPEN_SESSION: "open_session";
-    readonly LIFECYCLE_STATUS_REQUEST: "lifecycle_status_request";
-    /** v3: `{ requestId, revision, stage, outcome, reason, result }` (Station -> phone). */
-    readonly LIFECYCLE_STATUS: "lifecycle_status";
-    readonly TAKEOVER_CONFIRM: "takeover_confirm";
-    readonly LIFECYCLE_CANCEL: "lifecycle_cancel";
-    /** v3, phone -> Station. */
-    readonly SESSION_HEALTH_REQUEST: "session_health_request";
-    /** v3, Station -> phone: one sessionHealth() verdict. */
-    readonly SESSION_HEALTH: "session_health";
-    /** v3, Station -> phone: Dev Tunnel endpoint changed. */
-    readonly ENDPOINT_UPDATE: "endpoint_update";
-    /** v3, either direction: explicit protocol-version mismatch notice. */
-    readonly UPDATE_REQUIRED: "update_required";
-    /** Pre-v3 wire names with no builders; recognized only to tell the sender to update. */
-    readonly SPAWN_SESSION: "spawn_session";
-    readonly RESUME_SESSION: "resume_session";
-    readonly SPAWN_PAIRING: "spawn_pairing";
-    readonly SPAWN_RESULT: "spawn_result";
-    readonly LAUNCH_STATUS: "launch_status";
     readonly FORGET_DEVICE: "forget_device";
-    readonly DEVICE_HEARTBEAT: "device_heartbeat";
     readonly DEVICE_MONITOR_START: "device_monitor_start";
     readonly DEVICE_MONITOR_STOP: "device_monitor_stop";
     readonly DEVICE_SNAPSHOT: "device_snapshot";
@@ -142,8 +104,6 @@ export const SUBTYPE: {
     readonly KEEP_AWAKE_STATUS: "keep_awake_status";
     readonly VOICE_MODE: "voice_mode";
     readonly INVOKE_COMMAND: "invoke_command";
-    readonly SESSION_OFFERS: "session_offers";
-    readonly SESSION_CLAIMED: "session_claimed";
   };
   readonly PAIR: {
     readonly HELLO: "hello";
@@ -286,16 +246,6 @@ export interface ChannelUpMsg {
   cwd?: string;
   /** CLI chat summary ("title"); may be empty until the CLI derives one. */
   title?: string;
-  /** Sender's PROTOCOL_VERSION; a phone on another version replies `update_required`. */
-  protocolVersion?: number;
-  /** v3: the session link generation (≥ 1); the phone ignores messages from older generations. */
-  linkGeneration?: number;
-}
-/** v3 session-link readiness, sent by the extension after handlers attach and echoed by the phone. */
-export interface LinkReadyMsg {
-  /** ≥ 1 for a real link; malformed input is coerced to 0, which never matches. */
-  linkGeneration: number;
-  controllerRevision: number;
 }
 export interface SessionMetaMsg {
   title?: string;
@@ -376,151 +326,12 @@ export interface PairAckMsg {
   nonce?: string;
 }
 
-// ---- payload shapes: phone-launched sessions (#156) ------------------------
+/** Permission mode the phone requests for a new or resumed session. */
 export type SpawnMode = "default" | "allow-all";
-
-// ---- protocol v3: open requests (LLD §3.2, §4.2, §6.2) -----------------------
-export type OpenStage =
-  | "accepted"
-  | "resolving"
-  | "awaiting-confirmation"
-  | "dispatching"
-  | "awaiting-runtime"
-  | "preparing-link";
-export type OpenOutcome = "done" | "failed" | "cancelled" | "outcome-unknown";
-export type OpenReason =
-  | "invalid-request"
-  | "not-found"
-  | "owner-unknown"
-  | "controller-conflict"
-  | "takeover-stale"
-  | "update-required"
-  | "config-error"
-  | "launch-failed"
-  | "runtime-unavailable"
-  | "link-failed"
-  | "timeout"
-  | "internal-error";
-/** What Station chose to do. Reported in `result.action`; the phone never requests it. */
-export type OpenAction = "activate" | "repair" | "resume" | "start" | "takeover";
-export const OPEN_STAGES: readonly OpenStage[];
-export const OPEN_OUTCOMES: readonly OpenOutcome[];
-export const OPEN_REASONS: readonly OpenReason[];
-export const OPEN_ACTIONS: readonly OpenAction[];
-/** A new session in a registered project, or an existing saved session. */
-export type OpenRequestTarget =
-  | { project: string }
-  | { sessionId: string; storeAuthority?: string };
-export interface OpenRequestOptions {
-  permissionMode: SpawnMode;
-  /** Display label for the session; null when not supplied. */
-  title: string | null;
-}
-/** v3 `open_session` payload. No `action` and no takeover flag: Station decides. */
-export interface OpenSessionMsg {
-  requestId: string;
-  target: OpenRequestTarget;
-  options: OpenRequestOptions;
-}
-/** Shown at `awaiting-confirmation`; confirming is bound to this runtime + controller revision. */
-export interface OpenChallenge {
-  challengeId: string;
-  runtimeId: string;
-  controllerRevision: number;
-  controllerName?: string;
-}
-/** Whitelisted request result; unknown keys are dropped so private handoff material never leaks. */
-export interface OpenResult {
-  action?: OpenAction;
-  sessionId?: string;
-  storeAuthority?: string;
-  runtimeId?: string;
-  pid?: number;
-  name?: string;
-  /** Pairing payload for a launched/resumed session (the phone pairs without a QR). */
-  payload?: PairingPayload;
-  challenge?: OpenChallenge;
-  /** Cancelled after dispatch: the session may still be starting on the laptop. */
-  mayBeRunning?: true;
-  message?: string;
-}
-/**
- * v3 `lifecycle_status` payload. `stage` is the latest stage reached; `outcome` is null until the
- * request ends; `reason` explains a failure or a wait (e.g. `controller-conflict` at
- * `awaiting-confirmation`). Unknown stages become "accepted" and unknown reasons "internal-error".
- */
-export interface LifecycleStatusMsg {
-  requestId: string;
-  revision: number;
-  stage: OpenStage;
-  outcome: OpenOutcome | null;
-  reason: OpenReason | null;
-  result: OpenResult | null;
-}
-export interface LifecycleStatusRequestMsg {
-  requestId: string;
-}
-export interface TakeoverConfirmMsg {
-  requestId: string;
-  challengeId: string;
-  revision: number;
-}
-export interface LifecycleCancelMsg {
-  requestId: string;
-  revision?: number;
-}
-
-// ---- protocol v3: device-link health, endpoint and version notices ----------
-export interface SessionHealthRequestMsg {
-  sessionId: string;
-}
-/** Station's sessionHealth() verdict. Unknown labels arrive as "stalled", unknown reasons as null. */
-export interface SessionHealthMsg {
-  sessionId: string;
-  label: SessionHealthLabel;
-  reason: SessionHealthReason | null;
-  freshAt: number | null;
-  observer: SessionHealthObserver;
-  runtimeId?: string;
-}
-export interface EndpointUpdateMsg {
-  endpointRevision: number;
-  /** New transport descriptor; null when the sender supplied an invalid one. */
-  descriptor: TransportDescriptor | null;
-}
-export interface UpdateRequiredMsg {
-  /** Protocol version the sender requires (defaults to PROTOCOL_VERSION). */
-  minVersion: number;
-  /** Version the peer advertised; null when it advertised none. */
-  peerVersion: number | null;
-  /** Which side must update Weft (defaults to "laptop"). */
-  side: "laptop" | "phone";
-}
-/** One registered project a `weft` listener can spawn a session in. */
-export interface ListenerProject {
-  name: string;
-  /** Absolute path (informational for the phone; selection is by `name`). */
-  path: string;
-  isDefault?: boolean;
-}
-export type ProjectListRequestMsg = Record<string, never>;
-export interface ProjectListMsg {
-  projects: ListenerProject[];
-  /** The listener machine's display name, or null. */
-  deviceName: string | null;
-  /** Stable, non-secret device id persisted across `weft start` restarts, or null. */
-  deviceId?: string | null;
-  /** Optional additive protocol features supported by this listener. */
-  capabilities?: string[];
-  /** Permission mode this device prefers for new/resumed sessions. Older listeners omit it. */
-  defaultPermissionMode?: SpawnMode;
-  /** The Weft version this Station runs, so the phone never shows the version it paired with. */
-  appVersion?: string;
-}
 export type SessionListSort = 'activity' | 'created';
 /** One recent resumable CLI session the phone can offer in its "Resume a session" list. */
 export interface StoredSession {
-  /** CLI session UUID — passed back as an openSession() `{ sessionId }` target and used to dedupe already-live cards. */
+  /** CLI session UUID — passed back in a Station `resume` frame and used to dedupe already-live cards. */
   sessionId: string;
   /** CLI-derived chat summary, or null (the phone falls back to the cwd basename). */
   title: string | null;
@@ -567,12 +378,6 @@ export interface SessionListMsg {
   folders?: SessionFolder[];
 }
 export type ForgetDeviceMsg = Record<string, never>;
-/** Liveness beat for the DEVICE channel; deviceId mirrors ProjectListMsg.deviceId. */
-export interface DeviceHeartbeatMsg {
-  deviceId: string | null;
-  /** The Weft version this Station runs. */
-  appVersion?: string;
-}
 export interface DeviceMonitorStartMsg {
   monitorId: string;
   intervalMs?: number;
@@ -694,27 +499,6 @@ export interface InvokeCommandMsg {
   /** Optional free-text argument after the command name. */
   input?: string;
 }
-/** A single in-session `/weft` session advertised to the paired phone for digital adoption. */
-export interface SessionOffer {
-  /** The offered session's own SESSION channel id (also inside `payload`); the phone's dedupe key. */
-  channelId: string;
-  /** Friendly session label (CLI title / cwd basename), or null. */
-  name: string | null;
-  /** Working directory of the offered session, or null. */
-  cwd: string | null;
-  /** buildPairingPayload() result for the offered session, consumed like OpenResult.payload. */
-  payload: PairingPayload;
-}
-/** Listener -> phone: the set of `/weft` sessions currently waiting to be adopted by this phone. */
-export interface SessionOffersMsg {
-  offers: SessionOffer[];
-}
-/** Phone -> listener: the phone adopted an offered session; the station drops it from pending. */
-export interface SessionClaimedMsg {
-  channelId: string;
-  /** Present when claiming a phone-launched New/Resume operation. */
-  requestId?: string;
-}
 
 // ---- concrete envelope types (eventType + eventSubtype + typed msg) --------
 export type AssistantMessage = Envelope<"stream", "assistant_message", AssistantMessageMsg>;
@@ -755,22 +539,9 @@ export type RecentTurnsRequest = Envelope<"control", "recent_turns_request", Rec
 export type RecentTurns = Envelope<"control", "recent_turns", RecentTurnsMsg>;
 export type StateRequest = Envelope<"control", "state_request", StateRequestMsg>;
 export type StateSnapshot = Envelope<"control", "state_snapshot", StateSnapshotMsg>;
-export type ProjectListRequest = Envelope<"control", "project_list_request", ProjectListRequestMsg>;
-export type ProjectListMessage = Envelope<"control", "project_list", ProjectListMsg>;
 export type SessionListRequest = Envelope<"control", "session_list_request", SessionListRequestMsg>;
 export type SessionListMessage = Envelope<"control", "session_list", SessionListMsg>;
-export type OpenSessionMessage = Envelope<"control", "open_session", OpenSessionMsg>;
-export type LifecycleStatusRequest = Envelope<"control", "lifecycle_status_request", LifecycleStatusRequestMsg>;
-export type LifecycleStatusMessage = Envelope<"control", "lifecycle_status", LifecycleStatusMsg>;
-export type TakeoverConfirmMessage = Envelope<"control", "takeover_confirm", TakeoverConfirmMsg>;
-export type LifecycleCancelMessage = Envelope<"control", "lifecycle_cancel", LifecycleCancelMsg>;
-export type LinkReady = Envelope<"control", "link_ready", LinkReadyMsg>;
-export type SessionHealthRequest = Envelope<"control", "session_health_request", SessionHealthRequestMsg>;
-export type SessionHealthMessage = Envelope<"control", "session_health", SessionHealthMsg>;
-export type EndpointUpdateMessage = Envelope<"control", "endpoint_update", EndpointUpdateMsg>;
-export type UpdateRequiredMessage = Envelope<"control", "update_required", UpdateRequiredMsg>;
 export type ForgetDevice = Envelope<"control", "forget_device", ForgetDeviceMsg>;
-export type DeviceHeartbeat = Envelope<"control", "device_heartbeat", DeviceHeartbeatMsg>;
 export type DeviceMonitorStart = Envelope<"control", "device_monitor_start", DeviceMonitorStartMsg>;
 export type DeviceMonitorStop = Envelope<"control", "device_monitor_stop", DeviceMonitorStopMsg>;
 export type DeviceSnapshot = Envelope<"control", "device_snapshot", DeviceSnapshotMsg>;
@@ -788,15 +559,12 @@ export type KeepAwakeStatusRequest = Envelope<"control", "keep_awake_status_requ
 export type KeepAwakeStatus = Envelope<"control", "keep_awake_status", KeepAwakeStatusMsg>;
 export type VoiceModeMessage = Envelope<"control", "voice_mode", VoiceModeMsg>;
 export type InvokeCommandMessage = Envelope<"control", "invoke_command", InvokeCommandMsg>;
-export type SessionOffersMessage = Envelope<"control", "session_offers", SessionOffersMsg>;
-export type SessionClaimedMessage = Envelope<"control", "session_claimed", SessionClaimedMsg>;
 export type PairHello = Envelope<"pair", "hello", PairHelloMsg>;
 export type PairAck = Envelope<"pair", "ack", PairAckMsg>;
 
 /** The discriminated union of every encrypted (post-pairing) envelope. */
 export const ATTENTION_CAPABILITY: "attention-v1";
 export const WATCH_LEASE_MS: 60000;
-export const WATCH_RENEW_MS: 20000;
 export const WATCH_COOLDOWN_MS: 5000;
 export type WatchLevel = "detail" | "compact" | "off";
 export interface WatchMsg {
@@ -864,22 +632,9 @@ export type EventEnvelope =
   | RecentTurns
   | StateRequest
   | StateSnapshot
-  | ProjectListRequest
-  | ProjectListMessage
   | SessionListRequest
   | SessionListMessage
-  | OpenSessionMessage
-  | LifecycleStatusRequest
-  | LifecycleStatusMessage
-  | TakeoverConfirmMessage
-  | LifecycleCancelMessage
-  | LinkReady
-  | SessionHealthRequest
-  | SessionHealthMessage
-  | EndpointUpdateMessage
-  | UpdateRequiredMessage
   | ForgetDevice
-  | DeviceHeartbeat
   | DeviceMonitorStart
   | DeviceMonitorStop
   | DeviceSnapshot
@@ -892,9 +647,7 @@ export type EventEnvelope =
   | KeepAwakeStatusRequest
   | KeepAwakeStatus
   | VoiceModeMessage
-  | InvokeCommandMessage
-  | SessionOffersMessage
-  | SessionClaimedMessage;
+  | InvokeCommandMessage;
 
 export function assistantMessage(content: string, messageId?: string): AssistantMessage;
 export function assistantDelta(content: string, messageId?: string): AssistantDelta;
@@ -950,14 +703,11 @@ export function elicitationComplete(
   requestId: string,
   action?: ElicitationAction
 ): ElicitationComplete;
-/** `protocolVersion` is always PROTOCOL_VERSION; `linkGeneration` is included when it is ≥ 1. */
 export function channelUp(
   cwd?: string,
   title?: string,
-  capabilities?: string[],
-  linkGeneration?: number | null
+  capabilities?: string[]
 ): ChannelUp;
-export function linkReady(link: { linkGeneration: number; controllerRevision: number }): LinkReady;
 export function sessionMeta(title?: string, cwd?: string): SessionMeta;
 export function channelDown(reason?: string): ChannelDown;
 export function heartbeat(latestTurnIndex?: number | null, busy?: boolean | null): Heartbeat;
@@ -990,15 +740,6 @@ export function stateSnapshot(snapshot?: {
 }): StateSnapshot;
 export function isValidEnvelope(env: unknown): env is EventEnvelope;
 
-export function projectListRequest(): ProjectListRequest;
-export function projectList(
-  projects: ListenerProject[],
-  deviceName?: string | null,
-  deviceId?: string | null,
-  capabilities?: string[] | null,
-  defaultPermissionMode?: SpawnMode,
-  appVersion?: string | null
-): ProjectListMessage;
 export function sessionListRequest(
   limit?: number | null,
   cwd?: string | null,
@@ -1010,59 +751,7 @@ export function sessionList(
   folders?: SessionFolder[] | null,
   scope?: { requestId?: string | null; cwd?: string | null; sort?: SessionListSort; errorCode?: 'session-store-unavailable' }
 ): SessionListMessage;
-/** Normalize a v3 `open_session` payload: trims ids, `sessionId` wins over `project`, mode defaults to "default". */
-export function normalizeOpenRequest(request?: {
-  requestId?: string;
-  target?: Partial<{ project: string; sessionId: string; storeAuthority: string }>;
-  options?: Partial<OpenRequestOptions>;
-}): OpenSessionMsg;
-/** Hex sha256 over the canonical (target, options, requester); excludes `requestId`. */
-export function openRequestFingerprint(
-  request: OpenSessionMsg | OpenSessionMessage,
-  requester?: string | null
-): Promise<string>;
-/** v3 (breaking): one object argument; no caller-chosen action. Throws RangeError("too-large") over 64 KiB. */
-export function openSession(request: {
-  requestId: string;
-  target: OpenRequestTarget;
-  options?: Partial<OpenRequestOptions>;
-}): OpenSessionMessage;
-export function lifecycleStatusRequest(requestId: string): LifecycleStatusRequest;
-/** v3 (breaking): `{ requestId, revision, stage, outcome, reason, result }`. */
-export function lifecycleStatus(
-  status: Partial<LifecycleStatusMsg> & Pick<LifecycleStatusMsg, "requestId" | "stage">
-): LifecycleStatusMessage;
-export function takeoverConfirm(
-  requestId: string,
-  challengeId: string,
-  revision: number
-): TakeoverConfirmMessage;
-export function lifecycleCancel(requestId: string, revision?: number | null): LifecycleCancelMessage;
-/** Keeps the higher `revision` for the same `requestId`. */
-export function latestLifecycleStatus<T extends LifecycleStatusMsg | LifecycleStatusMessage>(
-  current: T | null,
-  candidate: T | null
-): T | null;
-export function sessionHealthRequest(sessionId: string): SessionHealthRequest;
-export function sessionHealthMsg(health: {
-  sessionId: string;
-  label: SessionHealthLabel;
-  reason?: SessionHealthReason | null;
-  freshAt?: number | null;
-  observer?: SessionHealthObserver;
-  runtimeId?: string | null;
-}): SessionHealthMessage;
-export function endpointUpdate(update: {
-  endpointRevision: number;
-  descriptor: TransportDescriptor;
-}): EndpointUpdateMessage;
-export function updateRequired(notice: {
-  minVersion?: number;
-  peerVersion?: number | null;
-  side: "laptop" | "phone";
-}): UpdateRequiredMessage;
 export function forgetDevice(): ForgetDevice;
-export function deviceHeartbeat(deviceId?: string | null, appVersion?: string | null): DeviceHeartbeat;
 export function deviceMonitorStart(
   monitorId: string,
   intervalMs?: number | null,
@@ -1083,5 +772,3 @@ export function keepAwakeStatusRequest(requestId: string): KeepAwakeStatusReques
 export function keepAwakeStatus(requestId: string | null, status?: Partial<Omit<KeepAwakeStatusMsg, "requestId">>): KeepAwakeStatus;
 export function voiceMode(active: boolean): VoiceModeMessage;
 export function invokeCommand(name: string, input?: string): InvokeCommandMessage;
-export function sessionOffers(offers: SessionOffer[]): SessionOffersMessage;
-export function sessionClaimed(channelId: string, requestId?: string | null): SessionClaimedMessage;

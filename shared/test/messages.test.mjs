@@ -24,8 +24,6 @@ import {
   approvalDecision,
   approvalComplete,
   channelUp,
-  linkReady,
-  PROTOCOL_VERSION,
   sessionMeta,
   channelDown,
   heartbeat,
@@ -38,7 +36,6 @@ import {
   elicitationRequest,
   elicitationResponse,
   elicitationComplete,
-  deviceHeartbeat,
   deviceMonitorStart,
   deviceMonitorStop,
   deviceSnapshot,
@@ -164,28 +161,11 @@ test("approvalComplete carries the requestId and terminating decision", () => {
 
 // ---- control ---------------------------------------------------------------
 
-test("channelUp carries cwd + title + protocol version (identity is envelope-stamped)", () => {
+test("channelUp carries cwd + title (identity is envelope-stamped)", () => {
   const m = channelUp("/home/me/app", "My Session");
   assertEnvelope(m, EVENT_TYPE.CONTROL, SUBTYPE.CONTROL.CHANNEL_UP);
-  assert.equal(m.msg.cwd, "/home/me/app");
-  assert.equal(m.msg.title, "My Session");
-  assert.equal(m.msg.protocolVersion, PROTOCOL_VERSION);
-  assert.equal(m.msg.linkGeneration, undefined);
-  // sessionId/channelId are NOT in the payload anymore.
-  assert.equal(m.msg.sessionId, undefined);
-  assert.equal(m.msg.channelId, undefined);
-  assert.equal(channelUp("/cwd", "T", null, 7).msg.linkGeneration, 7);
-  assert.equal(channelUp("/cwd", "T", null, 0).msg.linkGeneration, undefined);
-});
-
-test("linkReady fences readiness by link generation and controller revision", () => {
-  const ready = linkReady({ linkGeneration: 7, controllerRevision: 2 });
-  assertEnvelope(ready, EVENT_TYPE.CONTROL, SUBTYPE.CONTROL.LINK_READY);
-  assert.deepEqual(ready.msg, { linkGeneration: 7, controllerRevision: 2 });
-  assert.deepEqual(linkReady({ linkGeneration: "7", controllerRevision: -1 }).msg, {
-    linkGeneration: 0,
-    controllerRevision: 0,
-  });
+  assert.deepEqual(m.msg, { cwd: "/home/me/app", title: "My Session" });
+  assert.deepEqual(channelUp("/cwd", "T", ["attention-v1"]).msg.capabilities, ["attention-v1"]);
 });
 
 test("sessionMeta / channelDown carry their small payloads", () => {
@@ -207,13 +187,6 @@ test("heartbeat carries latestTurnIndex + busy under msg, defaulting to null", (
   assert.equal(heartbeat().msg.latestTurnIndex, null);
   assert.equal(heartbeat().msg.busy, null);
   assert.equal(heartbeat(3, false).msg.busy, false);
-});
-
-test("deviceHeartbeat carries deviceId under msg, defaulting to null", () => {
-  const beat = deviceHeartbeat("device-123");
-  assertEnvelope(beat, EVENT_TYPE.CONTROL, SUBTYPE.CONTROL.DEVICE_HEARTBEAT);
-  assert.equal(beat.msg.deviceId, "device-123");
-  assert.equal(deviceHeartbeat().msg.deviceId, null);
 });
 
 test("device monitoring factories scope lifecycle and snapshots to one monitor", () => {

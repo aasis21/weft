@@ -33,8 +33,8 @@ const LEGACY_PAIR_VERSION = 1;
 export const PAIRING_TTL_MS = 10 * 60 * 1000;
 const PAIR_ACK_RETRY_GRACE_MS = 3_000;
 
-/** Pairing payload kinds: a normal mirrored-session QR vs an ephemeral `weft` listener QR. */
-export const PAIR_KIND = Object.freeze({ SESSION: "session", LISTENER: "listener" });
+/** Pairing payload kind. Every payload pairs the phone with a Station (device pairing). */
+export const PAIR_KIND = Object.freeze({ LISTENER: "listener" });
 
 /**
  * Validate a transport descriptor's shape for the QR/pairing payload. See transport.d.ts
@@ -66,14 +66,12 @@ function pairEnvelope(eventSubtype, msg, { channelId, senderId, senderName } = {
  * Build the QR payload shown by the laptop. Carries the laptop public key, transport descriptor,
  * and a short-lived single-use bearer grant. The laptop is the single source of truth for
  * transport selection; the phone builds its transport straight from this, with no pre-baked
- * config of its own. `kind` marks whether this is a normal mirrored session ("session", default)
- * or a `weft` listener ("listener") the phone should register as a spawn-capable device.
+ * config of its own. `kind` is always "listener": the phone registers the laptop's Station.
  */
 export function buildPairingPayload({
   channelId,
   publicKeyB64,
   transport,
-  kind = PAIR_KIND.SESSION,
   appVersion,
   pairingToken = randomPairingToken(),
   expiresAt = Date.now() + PAIRING_TTL_MS,
@@ -99,16 +97,15 @@ export function buildPairingPayload({
     transport,
     token: pairingToken,
     expiresAt,
+    kind: PAIR_KIND.LISTENER,
   };
-  // Only stamp non-default kinds so existing session QRs stay byte-identical (back-compat).
-  if (kind && kind !== PAIR_KIND.SESSION) payload.kind = kind;
   // The laptop's Weft version, so the phone can show which extension build it's paired with.
   // Optional + only stamped when known — older laptops omit it and the phone just shows "unknown".
   if (typeof appVersion === "string" && appVersion) payload.appVersion = appVersion;
   return payload;
 }
 
-/** Parse + validate a scanned QR payload (string or object). `kind` defaults to "session". */
+/** Parse + validate a scanned QR payload (string or object). */
 export function parsePairingPayload(input) {
   const o = typeof input === "string" ? JSON.parse(input) : input;
   if (
@@ -120,7 +117,6 @@ export function parsePairingPayload(input) {
   ) {
     throw new Error("weft/pairing: invalid pairing payload");
   }
-  const kind = o.kind === PAIR_KIND.LISTENER ? PAIR_KIND.LISTENER : PAIR_KIND.SESSION;
   const appVersion = typeof o.appVersion === "string" && o.appVersion ? o.appVersion : undefined;
   const pairingToken = typeof o.token === "string" && o.token.length >= 32 ? o.token : undefined;
   const expiresAt = Number.isSafeInteger(o.expiresAt) && o.expiresAt > 0 ? o.expiresAt : undefined;
@@ -131,7 +127,7 @@ export function parsePairingPayload(input) {
     pairVersion: o.v,
     channelId: o.channelId,
     publicKeyB64: o.pub,
-    kind,
+    kind: PAIR_KIND.LISTENER,
     transport: o.transport,
     appVersion,
     pairingToken,

@@ -1,5 +1,5 @@
-// #156 phone-launched sessions: protocol additions (pairing kind, keypair export/import,
-// project/forget control factories). Kept dependency-free (node:test).
+// Device-channel protocol: pairing kind, keypair export/import and the saved-session, forget and
+// voice control factories. Kept dependency-free (node:test).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -15,37 +15,24 @@ import { buildPairingPayload, parsePairingPayload, PAIR_KIND } from "../pairing.
 import {
   EVENT_TYPE,
   SUBTYPE,
-  projectListRequest,
-  projectList,
   sessionListRequest,
   sessionList,
   forgetDevice,
-  sessionOffers,
-  sessionClaimed,
   voiceMode,
   isValidEnvelope,
 } from "../messages.mjs";
 
-test("pairing payload carries an explicit listener kind, defaults to session", () => {
-  const session = buildPairingPayload({ channelId: "c1", publicKeyB64: "AAAA", transport: { kind: "local" } });
-  assert.equal(session.kind, undefined, "default session QR omits kind field for non-listener kinds");
-  assert.equal(parsePairingPayload(session).kind, PAIR_KIND.SESSION);
-
-  const listener = buildPairingPayload({
-    channelId: "c2",
-    publicKeyB64: "BBBB",
-    transport: { kind: "local" },
-    kind: PAIR_KIND.LISTENER,
-  });
-  assert.equal(listener.kind, "listener");
-  const parsed = parsePairingPayload(JSON.stringify(listener));
+test("pairing payloads are always Station (listener) payloads", () => {
+  const payload = buildPairingPayload({ channelId: "c1", publicKeyB64: "AAAA", transport: { kind: "local" } });
+  assert.equal(payload.kind, PAIR_KIND.LISTENER);
+  const parsed = parsePairingPayload(JSON.stringify(payload));
   assert.equal(parsed.kind, PAIR_KIND.LISTENER);
-  assert.equal(parsed.channelId, "c2");
+  assert.equal(parsed.channelId, "c1");
 
-  // Unknown kinds fall back to session (defensive).
+  // A payload without a kind still parses as a Station payload.
   assert.equal(
-    parsePairingPayload({ v: 1, channelId: "c3", pub: "x", kind: "bogus", transport: { kind: "local" } }).kind,
-    PAIR_KIND.SESSION,
+    parsePairingPayload({ v: 1, channelId: "c2", pub: "x", transport: { kind: "local" } }).kind,
+    PAIR_KIND.LISTENER,
   );
 });
 
@@ -67,34 +54,12 @@ test("exportKeyPair -> importKeyPair round-trips a working ECDH identity", async
   assert.deepEqual(await decryptJSON(restoredKey, enc), { hello: "spawned" });
 });
 
-test("project/forget factories build valid CONTROL envelopes", () => {
-  const cases = [
-    [projectListRequest(), SUBTYPE.CONTROL.PROJECT_LIST_REQUEST],
-    [projectList(
-      [{ name: "web", path: "/w", isDefault: true }],
-      "MacBook",
-      "device-1",
-      ["device-monitor-v1"],
-      "allow-all",
-    ), SUBTYPE.CONTROL.PROJECT_LIST],
-    [forgetDevice(), SUBTYPE.CONTROL.FORGET_DEVICE],
-  ];
-  for (const [env, subtype] of cases) {
-    assert.equal(env.eventType, EVENT_TYPE.CONTROL);
-    assert.equal(env.eventSubtype, subtype);
-    assert.ok(isValidEnvelope(env), `${subtype} is a valid envelope`);
-  }
-
-  assert.deepEqual(projectList(null).msg.projects, [], "projectList tolerates a nullish list");
-  assert.deepEqual(
-    projectList([], "MacBook", "device-1", ["device-monitor-v1", null]).msg.capabilities,
-    ["device-monitor-v1"],
-  );
-  assert.equal(
-    projectList([], "MacBook", "device-1", [], "allow-all").msg.defaultPermissionMode,
-    "allow-all",
-  );
-  assert.equal(projectList([]).msg.defaultPermissionMode, "default");
+test("forgetDevice builds a valid CONTROL envelope", () => {
+  const env = forgetDevice();
+  assert.equal(env.eventType, EVENT_TYPE.CONTROL);
+  assert.equal(env.eventSubtype, SUBTYPE.CONTROL.FORGET_DEVICE);
+  assert.deepEqual(env.msg, {});
+  assert.ok(isValidEnvelope(env));
 });
 
 test("voiceMode builds a CONTROL envelope with a boolean active flag", () => {
@@ -104,34 +69,6 @@ test("voiceMode builds a CONTROL envelope with a boolean active flag", () => {
   assert.equal(on.msg.active, true);
   assert.equal(voiceMode(0).msg.active, false, "coerces to boolean");
   assert.ok(isValidEnvelope(on));
-});
-
-test("sessionOffers filters to well-formed offers and normalizes fields", () => {
-  const payload = { v: 1, channelId: "off-1", pub: "p", transport: { kind: "local" } };
-  const env = sessionOffers([
-    { channelId: "off-1", name: "web", cwd: "/repo/web", payload },
-    { channelId: "off-2", name: "", cwd: "", payload }, // blank name/cwd -> null
-    { channelId: "off-3" }, // no payload -> dropped
-    { name: "no-channel", payload }, // no channelId -> dropped
-    null, // junk -> dropped
-  ]);
-  assert.equal(env.eventType, EVENT_TYPE.CONTROL);
-  assert.equal(env.eventSubtype, SUBTYPE.CONTROL.SESSION_OFFERS);
-  assert.ok(isValidEnvelope(env));
-  assert.equal(env.msg.offers.length, 2, "only offers with a channelId AND payload survive");
-  assert.deepEqual(env.msg.offers[0], { channelId: "off-1", name: "web", cwd: "/repo/web", payload });
-  assert.deepEqual(env.msg.offers[1], { channelId: "off-2", name: null, cwd: null, payload });
-  assert.deepEqual(sessionOffers(null).msg.offers, [], "tolerates a nullish list");
-});
-
-test("sessionClaimed carries the offered channelId as a string", () => {
-  const env = sessionClaimed("off-1", "req-1");
-  assert.equal(env.eventType, EVENT_TYPE.CONTROL);
-  assert.equal(env.eventSubtype, SUBTYPE.CONTROL.SESSION_CLAIMED);
-  assert.equal(env.msg.channelId, "off-1");
-  assert.equal(env.msg.requestId, "req-1");
-  assert.ok(isValidEnvelope(env));
-  assert.equal(sessionClaimed(undefined).msg.channelId, "", "coerces a missing id to empty string");
 });
 
 test("sessionListRequest carries an optional clamped limit", () => {
