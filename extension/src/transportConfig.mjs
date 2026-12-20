@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Central user configuration: ~/.weft/weft.config.json holds transport, pairing, device and
+// Central user configuration: ~/.weft/weft.config.json holds transport, device and
 // diagnostics settings, plus the phone access policy (`phoneAccess`, owned by station/policy.mjs).
 // The transport's own
 // connection details live in a sibling file named after the transport itself:
@@ -194,24 +194,6 @@ export function clearTransportConfig({ baseDir } = {}) {
   writeConfig(config, { baseDir });
 }
 
-/** True unless the user explicitly opted into ephemeral pairing (`weft set-pairing ephemeral`).
- * Persistent pairing is the default for `weft start`: it reuses the same channelId + keypair from
- * pairingIdentity.mjs so an already-paired phone reconnects without rescanning. */
-export function isPersistentPairingEnabled({ baseDir } = {}) {
-  return loadConfig({ baseDir })?.pairing?.persistent !== false;
-}
-
-/** Persist the pairing mode (`persistent` or `ephemeral`) as this device's default going forward.
- * Merges into weft.config.json rather than overwriting it, same as saveTransportConfig. */
-export function savePairingMode(mode, { baseDir } = {}) {
-  if (mode !== "persistent" && mode !== "ephemeral") {
-    throw new Error('Weft: pairing mode must be "persistent" or "ephemeral"');
-  }
-  const config = loadConfig({ baseDir });
-  writeConfig({ ...config, pairing: { persistent: mode === "persistent" } }, { baseDir });
-  return mode;
-}
-
 const MAX_DEVICE_NAME_LENGTH = 60;
 
 /** Read the user-chosen display name for this device (`weft set-name`), or null if unset —
@@ -249,7 +231,7 @@ export function isDiagnosticLoggingEnabled({ baseDir } = {}) {
 
 /** Validate an entire management edit before a single atomic configuration write. */
 export function saveManagementSettings(patch, { baseDir } = {}) {
-  const unsupported = Object.keys(patch ?? {}).filter((key) => !["loggingEnabled", "deviceName", "pairingMode", "transport"].includes(key));
+  const unsupported = Object.keys(patch ?? {}).filter((key) => !["loggingEnabled", "deviceName", "transport"].includes(key));
   if (unsupported.length) throw new Error(`Unsupported setting: ${unsupported.join(", ")}. Phone access settings are saved with the phone access policy.`);
   const config = loadConfig({ baseDir, strict: true });
   const next = { ...config };
@@ -262,10 +244,6 @@ export function saveManagementSettings(patch, { baseDir } = {}) {
       throw new Error("Device name must contain 1 to 60 characters.");
     }
     next.deviceName = patch.deviceName.trim();
-  }
-  if (patch.pairingMode !== undefined) {
-    if (!["persistent", "ephemeral"].includes(patch.pairingMode)) throw new Error("Invalid pairing mode.");
-    next.pairing = { ...config.pairing, persistent: patch.pairingMode === "persistent" };
   }
   if (patch.transport !== undefined) {
     if (!patch.transport || typeof patch.transport !== "object" ||

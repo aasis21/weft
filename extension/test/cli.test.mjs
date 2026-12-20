@@ -248,7 +248,7 @@ test("weft update --check reports an available hosted update without installing"
   const stdout = await runUpdateCheck(hostedVersion);
 
   assert.match(stdout, new RegExp(`Update available: ${currentVersion.replaceAll(".", "\\.")} → ${hostedVersion.replaceAll(".", "\\.")}`));
-  assert.match(stdout, /Run `weft update`, then restart Device Station and restart or reload Copilot \(CLI or app\)\./);
+  assert.match(stdout, /Run `weft update`; it restarts Station and reloads Weft in open Copilot sessions\./);
 });
 
 test("weft update --check reports a newer local development build without installing", async () => {

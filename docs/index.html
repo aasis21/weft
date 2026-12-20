@@ -249,7 +249,7 @@ weft update</code></pre></div>
         <p class="note">An unclaimed QR grant expires after <strong>10 minutes</strong> and belongs to the first phone key that successfully claims it. Keep QR images and copied payloads private.</p>
         <h3 id="revoke-pairing"><a class="heading-link" href="#revoke-pairing">Lost phone or exposed QR</a></h3>
         <p>Run <code>weft start --new-device</code> as above. <code>weft rotate-pairing</code> only replaces the stored identity; restart Station afterwards (<code>weft stop</code>, <code>weft start</code>), because a running Station still holds the old keys.</p>
-        <p>The same applies when the Dev Tunnel was recreated and the phone shows <strong>Laptop address changed &middot; scan a new QR</strong>.</p>
+        <p>When the Dev Tunnel was recreated or you switched transport, the phone shows <strong>Laptop address changed &middot; scan a new QR</strong>. You do not need to replace it: run <code>weft pair</code> (or open Control Center &rarr; Pairing) and scan that QR with the paired phone. It keeps its pairing and reconnects on the new address.</p>
         <h3 id="pairing-lifetime"><a class="heading-link" href="#pairing-lifetime">How long pairing lasts</a></h3>
         <p>Pairing lasts until you replace the phone. Station keeps one trusted phone key in <code>~/.weft/pairing-identity.json</code>; there is no per-session pairing and no setting to pair fresh on every start.</p>
         <p class="source-link">For the exchange and key lifetimes, see the <a href="https://github.com/aasis21/weft/blob/main/docs/pairing.md">pairing protocol on GitHub</a>.</p>
@@ -282,7 +282,7 @@ weft update</code></pre></div>
         <h3 id="offline"><a class="heading-link" href="#offline">The phone stays offline or reconnecting</a></h3>
         <ol>
           <li>Keep the laptop awake and check <code>weft status</code>. It shows the Station state and, while Station repairs the connection by itself, why.</li>
-          <li>Run <code>weft show-transport</code>. For Dev Tunnel, <strong>Sign-in required</strong> means run <code>weft signin</code>; <strong>scan a new QR</strong> means the tunnel was replaced (<a href="#recovery">replace the trusted phone</a>). <code>weft doctor</code> checks the sign-in and autostart.</li>
+          <li>Run <code>weft show-transport</code>. For Dev Tunnel, <strong>Sign-in required</strong> means run <code>weft signin</code>; <strong>scan a new QR</strong> means the tunnel was replaced: run <code>weft pair</code> and scan its QR with the paired phone. <code>weft doctor</code> checks the sign-in and autostart.</li>
           <li>Read the station error and use the phone's <strong>Trouble connecting?</strong> connectivity test. Network policy can block HTTPS/WebSocket traffic even when ordinary browsing works.</li>
           <li>Compare versions using <code>weft update --check</code> and <a href="#versions">Settings &gt; About</a>. Restart after an update.</li>
         </ol>
@@ -319,7 +319,7 @@ weft update</code></pre></div>
         </ul>
         <p><strong>Do not include QR payloads, pairing keys, tokens, private source, or transcripts.</strong> Use the <a href="https://github.com/aasis21/weft/blob/main/SECURITY.md">private security reporting instructions</a> for sensitive problems.</p>
         <h3 id="uninstall"><a class="heading-link" href="#uninstall">Remove Weft or local data</a></h3>
-        <p>Run <code>weft stop</code> first so Station no longer starts at sign-in. Remove <code>~/.copilot/extensions/weft/</code> and <code>~/.copilot/skills/weft-how-to-use/</code> to uninstall laptop code; the Station task (<code>Weft-station-&lt;hash&gt;</code>, or the macOS LaunchAgent) stays registered until you delete it. Remove <code>~/.weft/</code> only if you also intend to delete configuration, the phone access policy, session catch-up stores, logs, and persistent pairing keys.</p>
+        <p>From a repository checkout, <code>./uninstall.ps1</code> or <code>./uninstall.sh</code> stops Station, removes its Task Scheduler task (<code>Weft-station-&lt;hash&gt;</code>, plus any 0.2 <code>Weft-relay-&lt;hash&gt;</code>) or macOS LaunchAgent, and deletes <code>~/.copilot/extensions/weft/</code> and <code>~/.copilot/skills/weft-how-to-use/</code>. By hand: run <code>weft stop</code>, delete that task or LaunchAgent, then those folders. Remove <code>~/.weft/</code> only if you also intend to delete configuration, the phone access policy, session catch-up stores, logs, and persistent pairing keys.</p>
         <p>On the phone, remove a session to delete its cached transcript. Clear site/app data to delete local pairings and history. Uninstalling a PWA shortcut alone may leave browser site data behind. Clearing data is destructive and requires pairing again.</p>
       </section>
 
@@ -418,7 +418,7 @@ weft update</code></pre></div>
         <div class="code-example"><div class="code-label">Laptop terminal &middot; devtunnel CLI required</div><pre tabindex="0" role="region" aria-label="Start with a dev tunnel"><code>weft set-transport devtunnel
 weft start</code></pre></div>
         <p>Station runs the relay itself and supervises <code>devtunnel host</code>. <code>weft start</code> signs you in first when needed. Station reuses the saved tunnel so its URL survives restarts, rechecks after sleep and network changes, and restarts the host when the public URL stops answering while the internet works. There is no separate relay command.</p>
-        <p>When Station reports <strong>Sign-in required</strong>, run <code>weft signin</code>. When the tunnel had to be recreated, the phone shows <strong>scan a new QR</strong>: <a href="#recovery">replace the trusted phone</a>.</p>
+        <p>When Station reports <strong>Sign-in required</strong>, run <code>weft signin</code>. When the tunnel had to be recreated, the phone shows <strong>scan a new QR</strong>: run <code>weft pair</code> and scan its QR with the paired phone; it keeps its pairing.</p>
         <p><code>weft status</code> and Control Center show the public URL and state.</p>
         <h3 id="self-hosting"><a class="heading-link" href="#self-hosting">Use your own Supabase project</a></h3>
         <ol>

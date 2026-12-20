@@ -322,8 +322,8 @@ echo "  Start Station explicitly from Control; opening the dashboard starts no w
 echo "  Terminal command reference: $(cyan 'weft help')"
 echo ""
 if [ "$TRANSPORT" = "devtunnel" ]; then
-  echo "  Using devtunnel: provision/check/tear down the shared relay any time, independent"
-  echo "  of any pairing session, with: $(cyan 'weft devtunnel start') / $(cyan 'status') / $(cyan 'stop')"
+  echo "  Using devtunnel: Station hosts the tunnel and repairs it by itself. If it ever reports"
+  echo "  'sign-in required', run $(cyan 'weft signin'); check it any time with $(cyan 'weft status')."
   echo ""
 fi
-printf '%s\n' "$(dim "Uninstall: rm -rf \"$INSTALL_DIR\" \"$SHIM_PATH\" \"$HOME/.weft\" \"$SKILL_DIR\"")"
+printf '%s\n' "$(dim "Uninstall: run 'weft stop' (on macOS also: launchctl bootout gui/$(id -u)/dev.weft.station; rm ~/Library/LaunchAgents/dev.weft.station.plist), then rm -rf \"$INSTALL_DIR\" \"$SHIM_PATH\" \"$HOME/.weft\" \"$SKILL_DIR\"")"

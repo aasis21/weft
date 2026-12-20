@@ -239,7 +239,7 @@ test("native Windows opens a visible standalone Control Center window", {
     baseDir, publish: false, management: { state: async () => ({
       version: "test", checkedAt: Date.now(), platform: "win32", deviceName: "Window test",
       station: { state: "stopped" }, relay: { state: "stopped" }, projects: [], sessions: [],
-      settings: { transport: null, pairingMode: "persistent", files: { enabled: false, roots: [] } },
+      settings: { transport: null, loggingEnabled: true },
     }) },
   });
   t.after(async () => {

@@ -285,7 +285,7 @@ async function startCommand(options) {
   if (reason === "update") await reloadSessionsAfterUpdate();
   const { pairing, qr } = await pairingQrFromStation();
   if (qr) {
-    console.log("\nScan this QR with the Weft app to pair your phone:");
+    console.log(`\n${pairingQrHeading(pairing)}`);
     console.log(qr);
   } else if (pairing?.paired) {
     console.log(c.dim("Your paired phone reconnects automatically; no new scan is needed."));
@@ -332,7 +332,7 @@ const STATUS_LABELS = {
   "waiting-network": "waiting for internet",
   "tunnel-repairing": "repairing the tunnel",
   "auth-required": "Dev Tunnels sign-in required — run `weft signin`",
-  "needs-new-qr": "endpoint replaced — scan a new QR (weft ui)",
+  "needs-new-qr": "address changed — run `weft pair` and scan it with your paired phone",
   "relay-unavailable": "relay unavailable, retrying",
 };
 
@@ -467,7 +467,7 @@ async function setTransport([kind, ...rest]) {
     return;
   }
   if (kind === "devtunnel") console.log(c.dim("Station hosts the tunnel itself; it needs the devtunnel CLI and a sign-in (`weft signin`)."));
-  console.log(`Transport set to ${kind}. Re-pair your phone (weft ui) so its QR uses it.`);
+  console.log(`Transport set to ${kind}. Then run \`weft pair\` and scan its QR with your paired phone so it uses the new address.`);
   await restartStationIfRunning();
 }
 
@@ -511,19 +511,28 @@ function showPermission() {
   console.log(c.dim(`Source: phoneAccess in ${join(weftHome(), "weft.config.json")}`));
 }
 
-/** Terminal-renderable pairing QR, or null when Station is not running or a phone is already trusted. */
+/**
+ * Terminal-renderable pairing QR from Station: to pair a first phone, or to give the paired phone
+ * this laptop's new address (pairing.reason "new-address"). Null when no QR is needed.
+ */
 async function pairingQrFromStation() {
   const pairing = await requestStationControl("pairing", null, { timeoutMs: 5_000 }).catch(() => null);
-  if (!pairing?.payload || pairing.paired) return { pairing, qr: null };
+  if (!pairing?.payload || !pairing.reason) return { pairing, qr: null };
   const qr = await QRCode.toString(pairingQrText(pairing.payload), { type: "terminal", small: true });
   return { pairing, qr: qr.replace(/\n+$/, "") };
+}
+
+function pairingQrHeading(pairing) {
+  return pairing?.reason === "new-address"
+    ? "This laptop's address changed. Scan this QR with Weft on your paired phone; it keeps its pairing:"
+    : "Scan this QR with the Weft app to pair your phone:";
 }
 
 async function pairCommand() {
   const { pairing, qr } = await pairingQrFromStation();
   if (!pairing) throw new Error("Station is not running. Run `weft start` first.");
   if (qr) {
-    console.log("Scan this QR with the Weft app to pair your phone:");
+    console.log(pairingQrHeading(pairing));
     console.log(qr);
   } else if (pairing.paired) {
     console.log(`A phone${pairing.phoneName ? ` (${pairing.phoneName})` : ""} is already paired${pairing.phoneConnected ? " and connected" : ""}. Run \`weft start --new-device\` to pair a different phone.`);
@@ -784,13 +793,13 @@ async function update(cmdArgs = []) {
       const repairs = installationRepairReasons(manifest);
       if (repairs.length) {
         console.log(`${c.yellow("Repair required:")} Weft ${current} is current, but ${repairs.join(", ")} is missing or corrupt.`);
-        console.log("Run `weft update`, then restart Device Station and restart or reload Copilot (CLI or app).");
+        console.log("Run `weft update`; it restarts Station and reloads Weft in open Copilot sessions.");
       } else {
         console.log(`${c.green("Up to date.")} Weft ${current} is the current hosted release.`);
       }
     } else if (order < 0) {
       console.log(`${c.yellow("Update available:")} ${current} → ${manifest.version}`);
-      console.log("Run `weft update`, then restart Device Station and restart or reload Copilot (CLI or app).");
+      console.log("Run `weft update`; it restarts Station and reloads Weft in open Copilot sessions.");
     } else {
       console.log(`${c.yellow("Development build:")} local Weft ${current} is newer than hosted ${manifest.version}.`);
     }
@@ -841,6 +850,8 @@ async function cleanInstall(cmdArgs) {
       return;
     }
   }
+  // Station keeps files open in ~/.weft (pipe, logs); stop it before deleting them.
+  await stopStation(serviceOptions()).catch(() => {});
   rmSync(home, { recursive: true, force: true });
   console.log(`${c.green("✓")} removed ${home}`);
   rmSync(dir, { recursive: true, force: true });

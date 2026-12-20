@@ -8,6 +8,8 @@ function clock(start = 1_000_000) {
   return { now: () => value, advance: (ms) => { value += ms; } };
 }
 const control = (eventSubtype, msg = {}) => ({ eventType: "control", eventSubtype, msg });
+const station = (eventSubtype, body = {}) => ({ eventType: "station", eventSubtype, ...body });
+const sessionTopic = (message) => ({ eventType: "session", routeSessionId: "s1", message });
 
 test("traffic keeps event identifiers, timing and size but never message content", () => {
   const time = clock();
@@ -31,18 +33,17 @@ test("requests are paired with replies, and missing or failed replies are proble
   log.observe({ direction: "in", ok: true, message: control("session_list_request") });
   time.advance(6100);
   log.observe({ direction: "out", ok: true, message: control("session_list") });
-  log.observe({ direction: "in", ok: true, message: control("open_session") });
-  log.observe({ direction: "out", ok: true, message: control("lifecycle_status", { outcome: "failed", result: { message: "private reason" } }) });
-  log.observe({ direction: "in", ok: true, message: control("history_request") });
-  log.observe({ direction: "out", ok: false, message: control("project_list") });
+  log.observe({ direction: "in", ok: true, message: station("start", { folder: "C:\\private" }) });
+  log.observe({ direction: "out", ok: true, message: station("launch", { state: "failed", message: "private reason" }) });
+  log.observe({ direction: "in", ok: true, message: sessionTopic(control("history_request")) });
+  log.observe({ direction: "out", ok: false, message: station("snapshot") });
   time.advance(61_000);
   const byEvent = Object.fromEntries(log.snapshot().map((e) => [e.event, e]));
-  assert.equal(byEvent["Session list requested"].result, "replied");
-  assert.equal(byEvent["Session list requested"].replyMs, 6100);
-  assert.equal(byEvent["Open session"].result, "failed");
-  assert.equal(byEvent["Launch status"].result, "failed");
-  assert.equal(byEvent["History requested"].result, "no-reply");
-  assert.equal(byEvent["Project list"].result, "failed");
+  assert.equal(byEvent["Saved sessions requested"].result, "replied");
+  assert.equal(byEvent["Saved sessions requested"].replyMs, 6100);
+  assert.equal(byEvent["Start session"].result, "replied");
+  assert.equal(byEvent["History requested"].result, "no-reply", "session-topic messages are labelled by their inner event");
+  assert.equal(byEvent["Station snapshot"].result, "failed");
   assert.ok(!JSON.stringify(log.snapshot()).includes("private"));
 });
 
@@ -50,7 +51,7 @@ test("high-frequency events are grouped and the view is bounded to the newest en
   const time = clock();
   const log = createTrafficLog({ now: time.now, capacity: 5, enabled: () => true });
   for (let i = 0; i < 12; i++) {
-    log.observe({ direction: "out", ok: true, payload: { ct: "aa" }, message: control("device_heartbeat") });
+    log.observe({ direction: "out", ok: true, payload: { ct: "aa" }, message: station("ping", { id: "x" }) });
     time.advance(1000);
   }
   let [heartbeat] = log.snapshot();

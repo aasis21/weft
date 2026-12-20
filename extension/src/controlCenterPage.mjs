@@ -141,7 +141,7 @@ function controlCenterClient() {
     "waiting-network": ["Waiting for internet", "warning"],
     "tunnel-repairing": ["Repairing the tunnel", "warning"],
     "auth-required": ["Dev Tunnels sign-in required", "bad"],
-    "needs-new-qr": ["Scan a new QR on your phone", "bad"],
+    "needs-new-qr": ["Your phone needs the new address", "bad"],
     "relay-unavailable": ["Relay unavailable", "warning"],
   };
   let state = null;
@@ -294,7 +294,7 @@ function controlCenterClient() {
     $("connection-auth").textContent = !auth ? "Not applicable" : auth.state === "signed-in" ? `Signed in${auth.account ? ` as ${auth.account}` : ""}` : auth.state === "checking" ? "Checking…" : auth.state === "signed-out" ? "Signed out — run weft signin" : "Unknown";
     $("auth-refresh").hidden = connection.kind !== "devtunnel";
     $("connection-hint").textContent = station.status === "auth-required" ? "Run weft signin in a terminal, then Station recovers by itself."
-      : station.status === "needs-new-qr" ? "The tunnel was replaced. Open Pairing and scan the new QR."
+      : station.status === "needs-new-qr" ? "The tunnel was replaced. Open Pairing and scan its QR with your paired phone; it keeps its pairing."
         : connection.restartNeeded ? "Restart Station to use the configured transport." : "Station checks and repairs the connection by itself.";
 
     const phone = station.phone;
@@ -496,11 +496,13 @@ function controlCenterClient() {
       if (showQr) $("pairing-qr").src = pairing.qr;
       $("pairing-code-details").hidden = !pairing.code;
       $("pairing-code").value = pairing.code ?? "";
-      setBadge($("pairing-badge"), pairing.state !== "running" ? "Station stopped" : pairing.paired ? "Paired" : "Ready to pair",
-        pairing.paired ? "good" : pairing.state === "running" ? "" : "warning");
+      const newAddress = pairing.reason === "new-address";
+      setBadge($("pairing-badge"), pairing.state !== "running" ? "Station stopped" : newAddress ? "New address" : pairing.paired ? "Paired" : "Ready to pair",
+        newAddress ? "warning" : pairing.paired ? "good" : pairing.state === "running" ? "" : "warning");
       $("pairing-visual-title").textContent = pairing.paired ? "Your phone is paired" : "Start Station to pair";
       $("pairing-visual-detail").textContent = pairing.paired ? "It reconnects by itself whenever Station runs." : "The QR appears once Station is running.";
       $("pairing-message").textContent = pairing.state !== "running" ? "Station is not running."
+        : newAddress ? "This laptop's address changed. Scan this QR with Weft on your paired phone; it keeps its pairing and reconnects on the new address."
         : pairing.paired ? (pairing.phoneConnected ? `${pairing.phoneName ?? "Your phone"} is connected now.` : "Your phone is paired; open Weft on it to connect.")
           : "Scan this QR with Weft on your phone. It expires after a few minutes; refresh for a new one.";
     } catch (error) {
@@ -543,7 +545,7 @@ function controlCenterClient() {
       expectedRevision: state.settingsRevision,
     };
     const result = await run("Saving settings", "settings.save", payload, {
-      confirm: { title: "Change the transport?", effects: ["Restart Station to apply it.", "The phone may need a new QR."] },
+      confirm: { title: "Change the transport?", effects: ["Restart Station to apply it.", "Then scan the Pairing QR with your paired phone so it uses the new address."] },
     });
     if (result) settingsDirty = false;
   });

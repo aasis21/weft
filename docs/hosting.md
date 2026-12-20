@@ -67,9 +67,8 @@ You need a Supabase project with Realtime enabled and quotas appropriate to your
 
 Use only the client-safe anon/publishable key, never a service-role key: the phone
 receives this configuration in the QR. `weft set-transport` restarts a running Station.
-Then pair the phone again so it learns the new relay descriptor: a phone that is still
-trusted gets no new QR from `weft pair`, so use `weft start --new-device` (or
-**Replace paired phone** in Control Center).
+Then give the paired phone the new address: run `weft pair` (or open Control Center →
+Pairing) and scan the QR with that phone. It keeps its pairing; only the address changes.
 
 Because every payload is end-to-end encrypted, the relay (yours or anyone's) is
 untrusted infrastructure: it routes ciphertext and stores no session content. Depending
@@ -111,7 +110,7 @@ Install the `devtunnel` CLI, select `weft set-transport devtunnel`, and run
 `weft start`. Station hosts the tunnel under your Microsoft (or, with
 `weft signin --github`, GitHub) account; no cloud project is needed. `weft status` shows the
 public URL and state. When Station reports `auth-required`, run `weft signin`. If the tunnel
-had to be recreated (`needs-new-qr`), pair the phone again. See the
+had to be recreated (`needs-new-qr`), run `weft pair` (or open Control Center → Pairing) and scan the QR with the paired phone; it keeps its pairing and reconnects on the new address. See the
 [Dev Tunnel section of the setup guide](./setup.md#pairing-with-the-devtunnel-transport).
 
 ## Operating a public instance

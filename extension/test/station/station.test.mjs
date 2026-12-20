@@ -31,6 +31,7 @@ import {
 import { createStation } from "../../src/station/station.mjs";
 import { connectSessionToStation } from "../../src/session/stationClient.mjs";
 import { savePhoneAccess } from "../../src/station/policy.mjs";
+import { requestStationControl } from "../../src/station/pipe.mjs";
 
 const cleanups = [];
 beforeEach(() => _resetLocalBus());
@@ -97,7 +98,11 @@ function fakeNetwork(channelId) {
     check: async () => current,
     setIdle: (value) => idle.push(value),
     signalWake() {},
-    acknowledgeNewEndpoint() {},
+    acknowledged: 0,
+    acknowledgeNewEndpoint() {
+      this.acknowledged += 1;
+      this.setStatus(STATION_STATUS.ONLINE);
+    },
     setStatus(status) {
       current = { status, detail: null, since: Date.now() };
       for (const handler of handlers) handler(current);
@@ -134,7 +139,7 @@ const quietTerminal = () => ({
   stop: async () => {},
 });
 
-async function harness({ timing = {}, sessionsApi, launchSession, diagnoseLaunch, closeLaunchConsole, sessions = true, previousSessionIds = null } = {}) {
+async function harness({ timing = {}, sessionsApi, launchSession, diagnoseLaunch, closeLaunchConsole, sessions = true, previousSessionIds = null, trust = {} } = {}) {
   const home = mkdtempSync(join(tmpdir(), "weft-station-"));
   cleanups.push(() => rmSync(home, { recursive: true, force: true }));
   const folder = join(home, "work");
@@ -151,7 +156,7 @@ async function harness({ timing = {}, sessionsApi, launchSession, diagnoseLaunch
     network,
     baseDir: home,
     log: () => {},
-    identity: { channelId, keyPair, peerPublicKeyB64: null },
+    identity: { channelId, keyPair, peerPublicKeyB64: null, ...trust },
     deviceId: "device-1",
     deviceName: "Laptop",
     pipeAddress: address,
@@ -523,4 +528,33 @@ test("a launch that connects while the phone is away still runs its prompt and i
   assert.equal(connected.sessionId, "started-away");
   const order = again.received.station.map((frame) => frame.eventSubtype);
   assert.ok(order.indexOf(STATION_FRAME.SNAPSHOT) < order.indexOf(STATION_FRAME.LAUNCH), "after the snapshot");
+});
+
+test("a pairing QR is offered only to pair a first phone or to give the trusted phone a new address", async () => {
+  const keys = await generateKeyPair();
+  const h = await harness({ sessions: false, trust: { peerPublicKeyB64: keys.publicKeyB64, peerEndpoint: "local|old-address" } });
+  const ask = () => requestStationControl("pairing", null, { address: h.address, secret: h.secret });
+  const moved = await ask();
+  assert.equal(moved.reason, "new-address", "the trusted phone last reached Station on another transport");
+  assert.deepEqual(moved.payload.transport, { kind: "local", channelId: h.channelId }, "the QR carries the current address");
+
+  // The trusted phone reconnects on the new address with its existing key; no token is needed.
+  await helloPhone(h, { keys, pairingToken: undefined });
+  const settled = await ask();
+  assert.equal(settled.reason, null);
+  assert.equal(settled.payload, null);
+
+  h.network.setStatus(STATION_STATUS.NEEDS_NEW_QR);
+  assert.equal((await ask()).reason, "new-address", "a replaced tunnel needs the new address too");
+  await helloPhone(h, { keys, pairingToken: undefined });
+  assert.equal(h.network.acknowledged, 1, "reconnecting on the new address acknowledges it");
+  assert.equal((await ask()).reason, null);
+});
+
+test("with no trusted phone the pairing QR is a first-pair grant", async () => {
+  const h = await harness({ sessions: false });
+  const answer = await requestStationControl("pairing", null, { address: h.address, secret: h.secret });
+  assert.equal(answer.reason, "pair");
+  assert.equal(answer.paired, false);
+  assert.ok(answer.payload.token);
 });

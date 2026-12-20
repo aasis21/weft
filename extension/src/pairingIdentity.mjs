@@ -74,6 +74,7 @@ export async function loadPersistedIdentity({ baseDir } = {}) {
       keyPair,
       everConnected: parsed.everConnected === true,
       peerPublicKeyB64: typeof parsed.peerPublicKeyB64 === "string" ? parsed.peerPublicKeyB64 : null,
+      peerEndpoint: typeof parsed.peerEndpoint === "string" ? parsed.peerEndpoint : null,
     };
   } catch {
     return null;
@@ -103,18 +104,17 @@ export async function rotatePersistedIdentity({ baseDir } = {}) {
   return { channelId, keyPair, everConnected: false, peerPublicKeyB64: null };
 }
 
-/** Mark the CURRENT persisted identity as having had a phone connect at least once, and remember
- * ITS public key too (called from the listener's bindPeer once a phone genuinely binds). No-op if
- * pairing isn't persistent (no file to mark) or the channelId has since rotated out from under the
- * caller. Always refreshes peerPublicKeyB64 (not just on the first connect) so a later re-pair with
- * a different phone keypair on the SAME channel updates who we'll optimistically bind to next run. */
-export function markPersistedIdentityConnected(channelId, peerPublicKeyB64, { baseDir } = {}) {
+/** Remember the phone that bound to the CURRENT identity: its public key and the endpoint (address)
+ * it reached Station on, so Station can tell when that phone needs the new address. No-op when the
+ * channelId has since rotated out from under the caller. */
+export function markPersistedIdentityConnected(channelId, peerPublicKeyB64, { baseDir, endpoint = null } = {}) {
   try {
     const file = storePath(baseDir);
     const parsed = JSON.parse(readFileSync(file, "utf8"));
     if (parsed?.channelId !== channelId) return;
-    if (parsed.everConnected === true && parsed.peerPublicKeyB64 === peerPublicKeyB64) return;
-    writeIdentityFile({ ...parsed, everConnected: true, peerPublicKeyB64 }, { baseDir });
+    const peerEndpoint = typeof endpoint === "string" ? endpoint : parsed.peerEndpoint ?? null;
+    if (parsed.everConnected === true && parsed.peerPublicKeyB64 === peerPublicKeyB64 && parsed.peerEndpoint === peerEndpoint) return;
+    writeIdentityFile({ ...parsed, everConnected: true, peerPublicKeyB64, ...(peerEndpoint ? { peerEndpoint } : {}) }, { baseDir });
   } catch {
     // Not persisted (ephemeral mode) or unreadable — nothing to mark.
   }
@@ -125,7 +125,7 @@ export function forgetPersistedPeer(channelId, { baseDir } = {}) {
   try {
     const parsed = JSON.parse(readFileSync(storePath(baseDir), "utf8"));
     if (parsed?.channelId !== channelId) return;
-    const { peerPublicKeyB64: _forgotten, ...rest } = parsed;
+    const { peerPublicKeyB64: _forgotten, peerEndpoint: _endpoint, ...rest } = parsed;
     writeIdentityFile({ ...rest, everConnected: false }, { baseDir });
   } catch {
     // Not persisted or unreadable — nothing to forget.

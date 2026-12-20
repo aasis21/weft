@@ -13,10 +13,10 @@ import { randomUUID, createHash } from "node:crypto";
 import QRCode from "qrcode";
 import { pairingQrText } from "./pairingLink.mjs";
 import {
-  loadTransportConfig, loadDeviceName, isPersistentPairingEnabled, saveManagementSettings,
+  loadTransportConfig, loadDeviceName, saveManagementSettings,
   loadSupabaseCredentials, isDiagnosticLoggingEnabled,
 } from "./transportConfig.mjs";
-import { rotatePersistedIdentity, clearPersistedIdentity, getOrCreatePersistedIdentity, readSavedPairing } from "./pairingIdentity.mjs";
+import { rotatePersistedIdentity, readSavedPairing } from "./pairingIdentity.mjs";
 import {
   startStation, stopStation, readStationService, readStationRestarts, readStationFailure, stationInstallId, describeExitCode,
 } from "./station/lifecycle.mjs";
@@ -45,7 +45,7 @@ const actions = {
   "project.remove": ["name", "confirmed"],
   "project.default": ["name"],
   "access.save": ["phoneAccess", "confirmed", "expectedRevision"],
-  "settings.save": ["deviceName", "pairingMode", "loggingEnabled", "transport", "confirmed", "expectedRevision"],
+  "settings.save": ["deviceName", "loggingEnabled", "transport", "confirmed", "expectedRevision"],
   "pairing.replace": ["confirmed"],
   "pairing.rotate": ["confirmed"],
   "session.show": ["sessionId"],
@@ -157,7 +157,6 @@ export function createManagement({
   const settings = () => ({
     transport: loadTransportConfig(options),
     deviceName: loadDeviceName(options),
-    pairingMode: isPersistentPairingEnabled(options) ? "persistent" : "ephemeral",
     loggingEnabled: isDiagnosticLoggingEnabled(options),
   });
   const phoneAccess = () => loadPhoneAccess(options);
@@ -359,7 +358,6 @@ export function createManagement({
           throw new ManagementError("settings-conflict", "Settings changed in another window or CLI. Refresh and review your edits before saving.");
         }
         if (!trustedCli && payload.confirmed !== true && (
-          (payload.pairingMode !== undefined && payload.pairingMode !== old.pairingMode) ||
           (payload.transport !== undefined && payload.transport.kind !== (old.transport?.kind ?? "clear"))
         )) throw new ManagementError("confirmation-required", "Confirm the settings change, including its restart requirements.");
         const { confirmed: _confirmed, expectedRevision: _revision, ...patch } = payload;
@@ -368,8 +366,6 @@ export function createManagement({
         } catch (error) {
           throw new ManagementError("invalid-settings", error.message);
         }
-        if (payload.pairingMode === "ephemeral") clearPersistedIdentity(options);
-        if (payload.pairingMode === "persistent") await getOrCreatePersistedIdentity(options);
         return { settings: settings(), message: "Settings saved. Restart Station to apply a transport change." };
       }
       if (action === "session.show" || action === "session.hide") {
@@ -467,7 +463,10 @@ export function createManagement({
     },
     refreshAuthentication: () => (loadTransportConfig(options)?.kind === "devtunnel" ? auth(true)
       : Promise.resolve({ state: "not-applicable", provider: null, account: null, checkedAt: Date.now() })),
-    /** Station's pairing QR (only while no phone is trusted), from the running Station. */
+    /**
+     * Station's pairing QR, from the running Station: to pair a first phone (reason "pair") or to give
+     * the trusted phone this laptop's new address (reason "new-address"); otherwise no QR.
+     */
     async pairing() {
       const saved = readSavedPairing(options);
       let answer = null;
@@ -478,9 +477,10 @@ export function createManagement({
       }
       if (!answer) return { state: "stopped", paired: saved.paired, savedPairing: saved, code: null, qr: null };
       const payload = answer.payload;
-      const code = !answer.paired && payload && payload.expiresAt > Date.now() ? pairingQrText(payload) : null;
+      const code = answer.reason && payload && payload.expiresAt > Date.now() ? pairingQrText(payload) : null;
       return {
         state: "running", paired: answer.paired === true, phoneName: answer.phoneName ?? null, phoneConnected: answer.phoneConnected === true,
+        reason: code ? answer.reason : null,
         code, qr: code ? await QRCode.toDataURL(code, { width: 480, margin: 3 }) : null,
       };
     },

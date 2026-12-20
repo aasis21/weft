@@ -398,7 +398,7 @@ What Station does (`extension/src/station/network.mjs`, `relayHub.mjs`,
    once and reconnects.
 6. **Tunnel gone:** when the saved tunnel was deleted, expired or belongs to another
    sign-in, Station creates a new one. Its URL differs, so Station reports `needs-new-qr`;
-   pair the phone again with `weft start --new-device`.
+   run `weft pair` (or open Control Center → Pairing) and scan the QR with the paired phone; it keeps its pairing and reconnects on the new address.
 
 `weft stop` ends Station and its `devtunnel host` child; the tunnel itself is kept, so the
 next start comes back on the same URL and the paired phone reconnects without scanning.

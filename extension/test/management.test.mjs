@@ -137,14 +137,20 @@ test("pairing, traffic and reloads are answered by the running Station", async (
   });
   assert.equal((await manager.pairing()).state, "stopped");
   answers = {
-    pairing: { paired: false, payload: { v: 2, channelId: "chan", pub: "cHVi", transport: { kind: "local" }, token: "t", expiresAt: Date.now() + 60_000 } },
+    pairing: { paired: false, reason: "pair", payload: { v: 2, channelId: "chan", pub: "cHVi", transport: { kind: "local" }, token: "t", expiresAt: Date.now() + 60_000 } },
     traffic: { entries: [{ id: 1, at: Date.now(), lastAt: Date.now(), direction: "in", key: "station:ping", count: 2, result: "received" }] },
     "sessions.reload": { requested: 2, current: 1 },
   };
   const pairing = await manager.pairing();
   assert.equal(pairing.state, "running");
+  assert.equal(pairing.reason, "pair");
   assert.match(pairing.qr, /^data:image\/png;base64,/);
   assert.ok(pairing.code);
+  // A trusted phone gets a QR only to learn a new address.
+  answers.pairing = { ...answers.pairing, paired: true, reason: "new-address" };
+  assert.equal((await manager.pairing()).reason, "new-address");
+  answers.pairing = { ...answers.pairing, reason: null, payload: null };
+  assert.deepEqual([(await manager.pairing()).qr, (await manager.pairing()).reason], [null, null]);
   const traffic = await manager.traffic();
   assert.equal(traffic.summary.received, 2);
   assert.equal(traffic.sources[0].state, "reporting");

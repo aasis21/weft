@@ -75,6 +75,12 @@ const DEVICE_MONITOR_MIN_LEASE_MS = 15_000;
 const DEVICE_MONITOR_MAX_LEASE_MS = 120_000;
 const SENDER_ID = "weft-station";
 
+/** Comparable identity of a transport descriptor: the address a phone dials. */
+function endpointKey(descriptor) {
+  if (!descriptor || typeof descriptor !== "object") return null;
+  return `${descriptor.kind ?? ""}|${descriptor.url ?? descriptor.channelId ?? ""}`;
+}
+
 function directoryExists(path) {
   try {
     return typeof path === "string" && path.length > 0 && existsSync(path) && statSync(path).isDirectory();
@@ -91,7 +97,7 @@ const defaultLog = (event, fields = {}, level = "info") => appendStationLog(even
  *   descriptor(), status(), onStatus(fn), setIdle(idle), acknowledgeNewEndpoint?() }
  * @param {(event: string, fields?: object, level?: string) => void} [options.log]
  * @param {string} [options.baseDir] - Weft home (tests use a temporary one)
- * @param {{ channelId: string, keyPair: object, peerPublicKeyB64: string|null }} [options.identity]
+ * @param {{ channelId: string, keyPair: object, peerPublicKeyB64: string|null, peerEndpoint?: string|null }} [options.identity]
  * @param {string[]|null} [options.previousSessionIds] - sessions connected when the previous Station
  *   run ended (from its status file); a phone hello waits for them to redial (null: unknown)
  * @param {() => void} [options.onChange] - status, phone, lease or session list changed
@@ -145,7 +151,13 @@ export function createStation({
 
   let policy = loadPhoneAccess({ baseDir, platform });
   let policyWatch = null;
-  let pairing = { channelId: identity?.channelId ?? null, keyPair: identity?.keyPair ?? null, trustedPeer: identity?.peerPublicKeyB64 ?? null };
+  let pairing = {
+    channelId: identity?.channelId ?? null,
+    keyPair: identity?.keyPair ?? null,
+    trustedPeer: identity?.peerPublicKeyB64 ?? null,
+    // The endpoint the trusted phone last reached Station on ("kind|url").
+    peerEndpoint: identity?.peerEndpoint ?? null,
+  };
   let pairingPayload = null;
   let pairingGate = null;
   let pairingGrantTimer = null;
@@ -378,7 +390,9 @@ export function createStation({
     boundPeer = peer;
     phoneName = typeof peer.senderName === "string" ? peer.senderName.slice(0, 100) : null;
     pairing.trustedPeer = peer.publicKeyB64;
-    markPersistedIdentityConnected(pairing.channelId, peer.publicKeyB64, { baseDir });
+    // A handshake on the current transport proves the phone has the current address.
+    pairing.peerEndpoint = endpointKey(network.descriptor());
+    markPersistedIdentityConnected(pairing.channelId, peer.publicKeyB64, { baseDir, endpoint: pairing.peerEndpoint });
     if (currentStatus().status === STATION_STATUS.NEEDS_NEW_QR) {
       try {
         network.acknowledgeNewEndpoint?.();
@@ -771,6 +785,7 @@ export function createStation({
     unbindPhone("forgotten");
     boundPeer = null;
     pairing.trustedPeer = null;
+    pairing.peerEndpoint = null;
     forgetPersistedPeer(pairing.channelId, { baseDir });
     pairingGate = null;
     rebuildPairingGrant();
@@ -792,6 +807,18 @@ export function createStation({
     notifyChange();
   }
 
+  /**
+   * Why a pairing QR is needed now: "pair" (no phone trusted yet), "new-address" (the trusted phone
+   * reached Station on an endpoint that changed: needs-new-qr or another transport), or null. The
+   * gate accepts the trusted phone's key on the new address; the token only matters for a first pair.
+   */
+  function pairingReason() {
+    if (!gateProxy.claimedPeerPublicKeyB64) return "pair";
+    if (currentStatus().status === STATION_STATUS.NEEDS_NEW_QR) return "new-address";
+    if (pairing.peerEndpoint && pairing.peerEndpoint !== endpointKey(network.descriptor())) return "new-address";
+    return null;
+  }
+
   // ---- local control requests (Control Center, `weft` CLI) over the pipe --------------------------
 
   async function handleControlRequest(command, payload) {
@@ -801,9 +828,13 @@ export function createStation({
       case "traffic":
         return api.traffic();
       case "pairing": {
-        const paired = Boolean(gateProxy.claimedPeerPublicKeyB64);
-        if (!paired && (!pairingPayload || pairingPayload.expiresAt <= Date.now() + 30_000)) rebuildPairingGrant();
-        return { paired, phoneName, phoneConnected: phoneReady, payload: paired ? null : pairingPayload };
+        const reason = pairingReason();
+        if (reason && (!pairingPayload || pairingPayload.expiresAt <= Date.now() + 30_000 ||
+            endpointKey(pairingPayload.transport) !== endpointKey(network.descriptor()))) rebuildPairingGrant();
+        return {
+          paired: Boolean(gateProxy.claimedPeerPublicKeyB64), phoneName, phoneConnected: phoneReady,
+          reason, payload: reason ? pairingPayload : null,
+        };
       }
       case "sessions.reload": {
         const installed = typeof payload?.installedVersion === "string" ? payload.installedVersion : resolveVersion();
@@ -827,7 +858,10 @@ export function createStation({
     started = true;
     if (!pairing.keyPair || !pairing.channelId) {
       const persisted = await getOrCreatePersistedIdentity({ baseDir });
-      pairing = { channelId: persisted.channelId, keyPair: persisted.keyPair, trustedPeer: persisted.peerPublicKeyB64 };
+      pairing = {
+        channelId: persisted.channelId, keyPair: persisted.keyPair,
+        trustedPeer: persisted.peerPublicKeyB64, peerEndpoint: persisted.peerEndpoint ?? null,
+      };
     }
     await terminalHost.initialize?.();
     try {

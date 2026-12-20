@@ -7,19 +7,20 @@ import { isDiagnosticLoggingEnabled } from "./transportConfig.mjs";
 // an entry, and nothing is written to disk.
 
 const LABELS = {
+  "station:hello": "Phone hello",
+  "station:snapshot": "Station snapshot",
+  "station:sessions": "Session list update",
+  "station:status": "Station status",
+  "station:watch": "Phone watch",
+  "station:ping": "Phone ping",
+  "station:pong": "Station pong",
+  "station:start": "Start session",
+  "station:resume": "Resume session",
+  "station:launch": "Launch progress",
+  "station:denied": "Denied by phone access",
   "control:heartbeat": "Heartbeat",
-  "control:device_heartbeat": "Station heartbeat",
-  "control:project_list_request": "Project list requested",
-  "control:project_list": "Project list",
-  "control:session_list_request": "Session list requested",
-  "control:session_list": "Session list",
-  "control:open_session": "Open session",
-  "control:lifecycle_status_request": "Launch status requested",
-  "control:lifecycle_status": "Launch status",
-  "control:lifecycle_cancel": "Cancel launch",
-  "control:takeover_confirm": "Confirm takeover",
-  "control:session_offers": "Sessions waiting for phone",
-  "control:session_claimed": "Session adopted",
+  "control:session_list_request": "Saved sessions requested",
+  "control:session_list": "Saved sessions",
   "control:forget_device": "Forget this device",
   "control:device_monitor_start": "Device monitor started",
   "control:device_monitor_stop": "Device monitor stopped",
@@ -76,10 +77,11 @@ const LABELS = {
 
 // Inbound request -> outbound reply, so a slow or missing reply is visible.
 const REPLIES = {
-  "control:project_list_request": "control:project_list",
+  "station:hello": "station:snapshot",
+  "station:ping": "station:pong",
+  "station:start": "station:launch",
+  "station:resume": "station:launch",
   "control:session_list_request": "control:session_list",
-  "control:open_session": "control:lifecycle_status",
-  "control:lifecycle_status_request": "control:lifecycle_status",
   "control:keep_awake_status_request": "control:keep_awake_status",
   "control:clipboard_read": "control:clipboard_result",
   "control:clipboard_write": "control:clipboard_result",
@@ -94,14 +96,16 @@ const REPLIES = {
 
 // High-frequency events are folded into one row instead of flooding the view.
 const GROUPED = new Set([
-  "control:heartbeat", "control:device_heartbeat", "control:device_snapshot", "control:terminal_output",
+  "control:heartbeat", "station:ping", "station:pong", "control:device_snapshot", "control:terminal_output",
   "stream:assistant_delta", "stream:intent", "stream:activity", "stream:log",
 ]);
-const HEARTBEATS = new Set(["control:heartbeat", "control:device_heartbeat"]);
+const HEARTBEATS = new Set(["control:heartbeat", "station:ping", "station:pong"]);
 const GROUP_WINDOW_MS = 60_000;
 const NO_REPLY_MS = 60_000;
 
 function eventKey(message) {
+  // A session's message rides the "session" topic wrapped with its session id: label the inner one.
+  if (message?.eventType === "session" && message.message && typeof message.message === "object") message = message.message;
   const type = typeof message?.eventType === "string" ? message.eventType : "";
   const subtype = typeof message?.eventSubtype === "string" ? message.eventSubtype : "";
   const key = `${type}:${subtype}`;

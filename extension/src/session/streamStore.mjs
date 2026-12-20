@@ -7,7 +7,7 @@ import { weftHome } from "../weftHome.mjs";
 
 // Session stream store
 // --------------------
-// For every Copilot session shared with the phone, the laptop keeps the session's `stream` events
+// For every Copilot session, the laptop keeps the session's `stream` events
 // (EVENT_TYPE.STREAM) exactly as they were sent live: user and assistant messages, tool cards with
 // their real arguments and output, and warnings or errors. When the phone was away (another chat
 // open, app in the background, offline), it asks for everything after the last event it saw and
@@ -22,10 +22,11 @@ import { weftHome } from "../weftHome.mjs";
 //     events are never thinned;
 //   - only when no older tool card is left do the oldest messages go. Losing a message is reported
 //     to the phone as "some earlier activity is no longer available"; thinned tool cards are not.
-// Which sessions are kept: only sessions shared with the phone have a store. A store nobody has
-// written to for three days is removed, and above 100 MiB for the whole laptop the least recently
-// active sessions are removed first. This cleanup runs when a session's store is opened, not on
-// every event.
+// Which sessions are kept: every Copilot session running Weft has a store, so a phone that was away
+// (or that the session was hidden from) can still catch up. A store nobody has written to for three
+// days is removed, and above 100 MiB for the whole laptop the least recently active sessions are
+// removed first. This cleanup runs when a session's store is opened, not on every event; Station
+// also removes stores of sessions that ended more than a day ago when it starts.
 //
 // On disk each session is one append-only JSON Lines file: a header line (epoch, highest sequence,
 // highest lost-message sequence), then one line per event. Each event is appended once; the file is

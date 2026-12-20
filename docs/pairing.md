@@ -43,9 +43,11 @@ One phone is trusted at a time. A claimed QR is not an invitation for another ph
   the old identity in memory, then scan the new QR.
 - **Forgotten from the phone:** when the phone asks Station to forget it
   (`forget_device`), Station drops that trust and shows a new QR.
-- **Tunnel replaced (`needs-new-qr`):** when Station had to create a new Dev Tunnel, its URL
-  changed and the phone cannot find it. Replace the paired phone as above and scan the new
-  QR.
+- **New address (`needs-new-qr`, or a changed transport):** when Station had to create a new
+  Dev Tunnel, or you switched transport, the paired phone cannot find it. `weft pair` and
+  Control Center → Pairing then show a QR with the new address even though a phone is trusted.
+  Scan it with the paired phone: Station's gate accepts that phone's key, so it keeps its
+  pairing, and Station clears `needs-new-qr` once the phone reconnects on the new address.
 ## Why a handshake is needed
 
 Weft encrypts every payload with an **AES-256-GCM session key** derived via **ECDH

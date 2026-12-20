@@ -20,8 +20,9 @@
 - **Station is not running:** run `weft start`. It starts at every sign-in afterwards;
   `weft stop` keeps it stopped until the next `weft start`.
 - **"Sign-in required":** run `weft signin`. Station reconnects within seconds.
-- **"Scan a new QR":** the Dev Tunnel was recreated with a new URL. Run
-  `weft start --new-device` (or **Replace paired phone** in Control Center) and scan.
+- **"Scan a new QR":** the Dev Tunnel was recreated with a new URL (or you switched
+  transport). Run `weft pair` (or Control Center → Pairing) and scan the QR with your paired
+  phone; it keeps its pairing.
 - **A session does not appear on the phone:** it is outside the folders listed under
   Control Center → Phone access, or it is hidden. Run `/weft show` in that session, or add
   its folder. `/weft status` reports what the session sees.
@@ -74,11 +75,11 @@ See [`docs/releases.md`](docs/releases.md) for release channels and
 
 ## Remove Weft
 
-Run `weft stop` first: it stops Station and keeps it from starting at sign-in. Then remove
-`~/.copilot/extensions/weft/` and `~/.copilot/skills/weft-how-to-use/` to uninstall the
-laptop code. The Station task (Task Scheduler `Weft-station-<hash>`, or
-`~/Library/LaunchAgents/dev.weft.station.plist` on macOS) stays registered until you delete
-it. Remove `~/.weft/` only when you also intend to delete local configuration, the phone
+From a repository checkout, `./uninstall.ps1` or `./uninstall.sh` stops Station, removes its
+service registration (Task Scheduler `Weft-station-<hash>` and any 0.2 `Weft-relay-<hash>`
+task, or `~/Library/LaunchAgents/dev.weft.station.plist` on macOS) and deletes
+`~/.copilot/extensions/weft/` and `~/.copilot/skills/weft-how-to-use/`. By hand: run
+`weft stop`, delete that task or LaunchAgent, then those two folders. Remove `~/.weft/` only when you also intend to delete local configuration, the phone
 access policy, session catch-up stores, logs, and persistent pairing material. On the phone,
 remove the installed PWA/native app and clear its site/app data to delete locally stored
 transcripts and pairings.

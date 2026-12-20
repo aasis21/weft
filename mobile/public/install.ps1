@@ -323,8 +323,8 @@ Write-Host '  Start Station explicitly from Control; opening the dashboard start
 Write-Host "  Terminal command reference: $(Cyan 'weft help')"
 Write-Host ''
 if ($Transport -eq 'devtunnel') {
-    Write-Host "  Using devtunnel: provision/check/tear down the shared relay any time, independent"
-    Write-Host "  of any pairing session, with: $(Cyan 'weft devtunnel start') / $(Cyan 'status') / $(Cyan 'stop')"
+    Write-Host "  Using devtunnel: Station hosts the tunnel and repairs it by itself. If it ever reports"
+    Write-Host "  'sign-in required', run $(Cyan 'weft signin'); check it any time with $(Cyan 'weft status')."
     Write-Host ''
 }
-Write-Host (Dim "Uninstall: Remove-Item -Recurse -Force `"$InstallDir`", `"$weftHome`", `"$skillDir`"")
+Write-Host (Dim "Uninstall: run 'weft stop', unregister the Weft-station-* task in Task Scheduler, then Remove-Item -Recurse -Force `"$InstallDir`", `"$weftHome`", `"$skillDir`"")

@@ -64,7 +64,7 @@ Control Center, and sends changes to the connected phone.
 | `waiting-network` | The laptop has no internet. | Nothing; Station resumes when it returns. |
 | `tunnel-repairing` | Station is restarting the tunnel host. | Nothing. |
 | `auth-required` | The Dev Tunnels sign-in expired. | Run `weft signin`. |
-| `needs-new-qr` | The tunnel was replaced and its URL changed. | Pair again: **Replace paired phone** in Control Center, or `weft start --new-device`, then scan the new QR. |
+| `needs-new-qr` | The tunnel was replaced and its URL changed. | Run `weft pair` (or Control Center → Pairing) and scan the QR with the paired phone; it keeps its pairing. |
 | `relay-unavailable` | Supabase cannot be reached; Station retries. | Nothing, unless it persists. |
 
 ## The phone side
