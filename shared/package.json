@@ -13,6 +13,7 @@
       "default": "./index.mjs"
     },
     "./messages": "./messages.mjs",
+    "./stationProtocol": "./stationProtocol.mjs",
     "./history": "./history.mjs",
     "./crypto": "./crypto.mjs",
     "./channel": "./channel.mjs",

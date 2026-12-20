@@ -8,6 +8,7 @@ export * from "./crypto.mjs";
 export * from "./pairing.mjs";
 export * from "./pairingLink.mjs";
 export * from "./sessionHealth.mjs";
+export * from "./stationProtocol.mjs";
 export { SecureChannel } from "./channel.mjs";
 export {
   createLocalTransport,
