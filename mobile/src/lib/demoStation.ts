@@ -1,9 +1,9 @@
 import {
   SecureChannel, EVENT_TYPE, SUBTYPE, DEVICE_CAPABILITY, LAUNCH_STATE, STATION_FRAME, STATION_STATUS,
-  _resetLocalBus, buildPairingPayload, createPairingGate, createLocalTransport, generateKeyPair,
+  buildPairingPayload, createPairingGate, generateKeyPair,
   parseSessionFrame, parseStationFrame, randomChannelId, sessionFrame, stationLaunch, stationPong, stationSnapshot,
   waitForPeer, terminalState, terminalSnapshot, terminalOutput,
-  type EventEnvelope, type TerminalRequestMsg, type TerminalStateMsg, type TerminalSnapshotMsg,
+  type Envelope, type EventEnvelope, type TerminalRequestMsg, type TerminalStateMsg, type TerminalSnapshotMsg, type Transport,
 } from '@aasis21/weft-shared';
 import { pairStation, type StationLink, type StationPairing } from './weftClient';
 import { DEMO_CWD, DEMO_SESSION_ID, runDemoSession } from './demoSimulator';
@@ -33,6 +33,75 @@ export function boundDemoSnapshot(snapshot: TerminalSnapshotMsg): DemoSnapshotRe
   return { ok: true, snapshot: trim(low) };
 }
 
+/**
+ * The demo's in-process transport: both ends of one demo share a bus that delivers messages in
+ * publish order. The shared LocalTransport schedules every delivery as its own zero-delay timer,
+ * which browsers can reorder (nested timers are clamped); SecureChannel then rightly drops the
+ * older message as a replay, and the demo session would lose, say, its channel_up.
+ */
+export function createDemoBus(schedule: (run: () => void) => void = (run) => setTimeout(run, 0)): () => Transport {
+  const subscribers = new Map<string, Set<(envelope: Envelope) => unknown>>();
+  const queue: Array<() => void> = [];
+  let scheduled = false;
+  const drain = (): void => {
+    scheduled = false;
+    for (const deliver of queue.splice(0)) {
+      try {
+        deliver();
+      } catch {
+        // One failing subscriber must not stop delivery to the others.
+      }
+    }
+  };
+
+  return () => {
+    const own = new Set<(envelope: Envelope) => unknown>();
+    const statusHandlers = new Set<(status: 'connected' | 'disconnected') => void>();
+    let connected = false;
+    let closed = false;
+    return {
+      async connect() {
+        connected = true;
+        for (const handler of [...statusHandlers]) handler('connected');
+      },
+      async publish(event, envelope) {
+        if (closed) throw new Error('The demo has ended.');
+        for (const handler of subscribers.get(event) ?? []) {
+          if (!own.has(handler)) queue.push(() => void handler(envelope));
+        }
+        if (!scheduled && queue.length) {
+          scheduled = true;
+          schedule(drain);
+        }
+      },
+      subscribe(event, handler) {
+        const set = subscribers.get(event) ?? new Set();
+        subscribers.set(event, set);
+        set.add(handler);
+        own.add(handler);
+        return () => {
+          set.delete(handler);
+          own.delete(handler);
+        };
+      },
+      onStatus(handler) {
+        if (closed) return () => {};
+        statusHandlers.add(handler);
+        if (connected) queueMicrotask(() => statusHandlers.has(handler) && handler('connected'));
+        return () => statusHandlers.delete(handler);
+      },
+      async close() {
+        closed = true;
+        connected = false;
+        for (const handler of [...statusHandlers]) handler('disconnected');
+        statusHandlers.clear();
+        for (const set of subscribers.values()) for (const handler of own) set.delete(handler);
+        own.clear();
+      },
+    };
+  };
+}
+
 export interface DemoStation {
   pairing: StationPairing;
   /** The phone's end of the demo Station channel. */
@@ -46,10 +115,10 @@ export interface DemoStation {
  * No laptop is involved and no OS shell runs.
  */
 export async function startDemoStation(): Promise<DemoStation> {
-  _resetLocalBus();
   const channelId = randomChannelId();
   const keys = await generateKeyPair();
-  const transport = createLocalTransport({ channelId });
+  const demoTransport = createDemoBus();
+  const transport = demoTransport();
   const payload = buildPairingPayload({
     channelId, publicKeyB64: keys.publicKeyB64, transport: { kind: 'local' },
   });
@@ -58,7 +127,7 @@ export async function startDemoStation(): Promise<DemoStation> {
     pairingGate: createPairingGate({ pairingToken: payload.token, expiresAt: payload.expiresAt }),
   });
   await transport.connect();
-  const { link, pairing } = await pairStation(payload, { transport: createLocalTransport({ channelId }) });
+  const { link, pairing } = await pairStation(payload, { transport: demoTransport() });
   const { key } = await peer;
   const station = new SecureChannel({
     transport, key, identity: { channelId, senderId: 'demo', senderName: DEMO_LAPTOP_NAME },

@@ -1,6 +1,6 @@
 {
   "name": "@aasis21/weft-extension",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "private": true,
   "type": "module",
   "description": "Weft for Copilot CLI and local Copilot app sessions: the Station service the phone talks to, and the session extension that connects each Copilot session to it.",

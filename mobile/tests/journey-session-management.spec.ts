@@ -3,7 +3,7 @@ import { test, expect } from '@playwright/test';
 // JOURNEY — Session management via the drawer (real browser, phone viewport).
 //
 // Proves the drawer + confirm + routing flow a real user drives: open the session
-// drawer, see the joined session listed with its demo tag, jump to the scanner,
+// drawer, see the session listed with its demo tag, jump to the laptop scanner,
 // and delete a session through the row's two-step confirmation. The status menu's
 // "Remove from this phone" uses the larger confirmation before removing the current session.
 //
@@ -42,8 +42,9 @@ test.describe('Journey: session management', () => {
     await page.locator('.drawer-actions .drawer-add-split', { hasText: 'Scan QR' }).click();
     await expect(page.locator('.join-session')).toBeVisible();
     await expect(page.locator('.status-title')).toHaveText('Connect');
-    // Opened from a live chat: the single-session (/weft) way leads.
-    await expect(page.locator('.connect-way h3').first()).toHaveText('Just this chat');
+    // Pairing is with the laptop only: its Station is the single way to connect.
+    await expect(page.locator('.connect-way h3')).toHaveText(['Weft Station']);
+    await expect(page.getByText('Just this chat')).toHaveCount(0);
   });
 
   test('deleting a drawer session is a two-step inline confirmation', async ({ page }) => {

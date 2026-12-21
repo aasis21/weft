@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   channelDown,
   DENIAL_REASON,
+  SESSION_FILES_CAPABILITY,
   LAUNCH_STATE,
   STATION_FRAME,
   STATION_STATUS,
@@ -13,6 +14,7 @@ import {
   watchState,
 } from '@aasis21/weft-shared';
 import { upsertDevice } from '@/lib/devices';
+import { createDemoBus } from '@/lib/demoStation';
 import { loadSessions, upsertSession } from '@/lib/sessions';
 import { saveTranscript } from '@/lib/transcripts';
 import { fakeStationPairing, stations, weftClientMock } from '@/test/helpers/fakeStation';
@@ -466,6 +468,9 @@ describe('session runtime over the Station channel', () => {
         return session;
       }, { timeout: 4_000, interval: 20 });
       expect(h.snapshot().devices.find((d) => d.channelId === channelId)).toMatchObject({ connected: true, demo: true });
+      await vi.waitFor(() => {
+        if (!h.byKey(demo.meta.key)?.workspaceCapabilities?.includes(SESSION_FILES_CAPABILITY)) throw new Error('no Files yet');
+      }, { timeout: 4_000, interval: 20 });
 
       await h.manager.sendPrompt(demo.meta.key, 'Show me around');
       await vi.waitFor(() => {
@@ -475,5 +480,22 @@ describe('session runtime over the Station channel', () => {
       await h.manager.forgetDevice(channelId);
       expect(h.sessions().some((s) => s.meta.deviceChannelId === channelId)).toBe(false);
     }, 20_000);
+
+    it('delivers demo messages in publish order even if the browser runs timers out of order', async () => {
+      const pending: Array<() => void> = [];
+      const bus = createDemoBus((run) => pending.push(run));
+      const laptop = bus();
+      const phone = bus();
+      const received: string[] = [];
+      phone.subscribe('session', (envelope) => { received.push(String(envelope.iv)); });
+      laptop.subscribe('session', () => { received.push('echo'); });
+
+      await laptop.publish('session', { iv: 'first', ct: '', ts: 1 } as never);
+      await laptop.publish('session', { iv: 'second', ct: '', ts: 2 } as never);
+      // Each delivery is not its own timer, so a browser cannot reorder them.
+      expect(pending).toHaveLength(1);
+      for (const run of pending.reverse()) run();
+      expect(received).toEqual(['first', 'second']);
+    });
   });
 });

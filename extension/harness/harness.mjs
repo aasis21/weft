@@ -18,6 +18,7 @@ import {
   parsePairingPayload,
   waitForPeer,
   sayHello,
+  watchRequest,
 } from "@aasis21/weft-shared";
 import { attachRelay } from "../src/session/phoneRelay.mjs";
 
@@ -128,8 +129,10 @@ async function main() {
     channelDown: false,
   };
 
+  let watched = false;
   phoneChannel.onEvent(EVENT_TYPE.CONTROL, (msg) => {
     if (msg.eventSubtype === SUBTYPE.CONTROL.CHANNEL_UP) seen.channelUp = true;
+    if (msg.eventSubtype === SUBTYPE.CONTROL.WATCH_STATE && msg.msg?.level === "detail") watched = true;
     if (msg.eventSubtype === SUBTYPE.CONTROL.MODE && msg.msg.mode === "plan") seen.modeConfirm = true;
     if (msg.eventSubtype === SUBTYPE.CONTROL.CHANNEL_DOWN) seen.channelDown = true;
     print(auto, `[control] ${msg.eventSubtype}`);
@@ -157,6 +160,10 @@ async function main() {
     channelId,
     heartbeatMs: 1_000,
   });
+  // Like the phone: a relay streams nothing and keeps approvals at the laptop until it is watched.
+  await waitFor(() => seen.channelUp);
+  await phoneChannel.send(watchRequest("harness-watch", "detail", 120_000));
+  await waitFor(() => watched);
 
   session.emitSession("assistant.message_delta", {
     messageId: "m1",

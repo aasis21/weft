@@ -5,6 +5,11 @@ with the Weft extension and mobile app.
 
 ## Unreleased
 
+## 0.3.2
+
+- Android app release for 0.3. The in-app demo now delivers messages in order, so its Files
+  entry no longer disappears now and then. Release checks updated for the 0.3 design.
+
 ## 0.3.1
 
 - Station could be killed by closing a Windows Terminal window: on Windows 11 the default
