@@ -433,7 +433,7 @@ export async function stationServiceOperation(operation, options = {}, {
   platform = process.platform, exec = execFileAsync, detached = {},
 } = {}) {
   const normalized = { baseDir: weftHome(), nodePath: process.execPath, ...options };
-  const pathRules = platform === "win32" ? win32 : posix;
+  const pathRules = platform === "win32" ? win32 : { isAbsolute };
   if (operation !== "status" && operation !== "stop" && (!normalized.cliPath || !pathRules.isAbsolute(normalized.cliPath))) {
     throw new Error("An absolute Weft CLI path is required.");
   }
