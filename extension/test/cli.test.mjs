@@ -28,9 +28,13 @@ const AFTER_UPDATE_STUB = Buffer.from(
 );
 
 /** Run the CLI with WEFT_HOME (and optional extra environment) set; rejects on a non-zero exit. */
+// Commands such as status query the scheduled task through a cold PowerShell, which takes 25-30 s on
+// the Windows ARM runners.
+const CLI_TIMEOUT_MS = 90_000;
+
 function weft(home, args, env = {}) {
   return execFileAsync(process.execPath, [cliPath, ...args], {
-    env: { ...process.env, NO_COLOR: "1", WEFT_HOME: home, ...env }, timeout: 30_000, windowsHide: true,
+    env: { ...process.env, NO_COLOR: "1", WEFT_HOME: home, ...env }, timeout: CLI_TIMEOUT_MS, windowsHide: true,
   });
 }
 
