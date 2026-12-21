@@ -37,7 +37,7 @@ export function createLaunchToken() {
 export async function launchCopilotSession({
   cwd,
   name = null,
-  mode = "default",
+  mode = "ask",
   resumeSessionId = null,
   launchToken,
   spawnFn = childSpawn,

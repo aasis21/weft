@@ -25,7 +25,7 @@ export const SIGNIN_SIGNAL_FILE = "devtunnel-signin.signal";
 export function resolveConfiguredTransport({ baseDir } = {}) {
   const configured = loadTransportConfig({ baseDir });
   if (!configured) {
-    throw new Error("Weft: no transport configured. Run `weft set-transport devtunnel` or `weft set-transport supabase`.");
+    throw new Error("Weft: no connection configured. Run `weft connection devtunnel` or `weft connection supabase`.");
   }
   if (configured.kind !== "supabase") return { kind: configured.kind };
   const credentials = loadSupabaseCredentials({ baseDir });

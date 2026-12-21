@@ -10,7 +10,7 @@ $skill = Join-Path $env:USERPROFILE ".copilot\skills\weft-how-to-use"
 # 1. Stop Station through the installed CLI (also ends its worker), when it is still installed.
 $cli = Join-Path $dest 'weft.mjs'
 if ((Test-Path -LiteralPath $cli) -and (Get-Command node -ErrorAction SilentlyContinue)) {
-  try { & node $cli stop *> $null } catch { Write-Host "Station did not stop cleanly; removing its task anyway." -ForegroundColor Yellow }
+  try { & node $cli off *> $null } catch { Write-Host "Station did not stop cleanly; removing its task anyway." -ForegroundColor Yellow }
 }
 
 # 2. Unregister this user's Station task(s) Weft-station-<hash> and any 0.2 Weft-relay-<hash> task.

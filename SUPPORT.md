@@ -4,10 +4,10 @@
 
 1. Check the installed laptop version with `weft version`.
 2. Run `weft update --check`; if an update is available, run `weft update`. It restarts
-   Station and asks open Copilot sessions to reload Weft once idle.
+   Station, migrates renamed settings and asks open Copilot sessions to reload Weft once idle.
 3. Close and reopen the PWA so the browser can activate the current deployment.
 4. Run `weft status`. If the phone was replaced or its storage cleared, run
-   `weft start --new-device` and scan the new QR.
+   `weft pair --new-phone` and scan the new QR.
 5. If pairing fails, open **Trouble connecting?** in the app and run the connectivity
    test.
 
@@ -17,11 +17,11 @@
   state: online, waiting for internet, repairing the tunnel, sign-in required, or scan a
   new QR. `weft doctor` checks Copilot, extension loading, autostart and the Dev Tunnels
   sign-in.
-- **Station is not running:** run `weft start`. It starts at every sign-in afterwards;
-  `weft stop` keeps it stopped until the next `weft start`.
+- **Station is not running:** run `weft on`. It starts at every sign-in afterwards;
+  `weft off` keeps it off until the next `weft on`. `weft restart` restarts it.
 - **"Sign-in required":** run `weft signin`. Station reconnects within seconds.
 - **"Scan a new QR":** the Dev Tunnel was recreated with a new URL (or you switched
-  transport). Run `weft pair` (or Control Center → Pairing) and scan the QR with your paired
+  the connection). Run `weft pair` (or Control Center → Pairing) and scan the QR with your paired
   phone; it keeps its pairing.
 - **A session does not appear on the phone:** it is outside the folders listed under
   Control Center → Phone access, or it is hidden. Run `/weft show` in that session, or add
@@ -55,7 +55,7 @@ non-sensitive bugs and feature requests. Include:
 
 - phone model, operating system, browser or native app, and Weft version;
 - laptop operating system, Copilot client (CLI or app) and its version, and `weft version`;
-- transport: hosted Supabase, self-hosted Supabase, or dev tunnel;
+- connection: hosted Supabase, self-hosted Supabase, or dev tunnel;
 - concise reproduction steps, expected behavior, and actual behavior;
 - sanitized diagnostics from **Trouble connecting?** when relevant.
 
@@ -79,7 +79,7 @@ From a repository checkout, `./uninstall.ps1` or `./uninstall.sh` stops Station,
 service registration (Task Scheduler `Weft-station-<hash>` and any 0.2 `Weft-relay-<hash>`
 task, or `~/Library/LaunchAgents/dev.weft.station.plist` on macOS) and deletes
 `~/.copilot/extensions/weft/` and `~/.copilot/skills/weft-how-to-use/`. By hand: run
-`weft stop`, delete that task or LaunchAgent, then those two folders. Remove `~/.weft/` only when you also intend to delete local configuration, the phone
+`weft off`, delete that task or LaunchAgent, then those two folders. Remove `~/.weft/` only when you also intend to delete local configuration, the phone
 access policy, session catch-up stores, logs, and persistent pairing material. On the phone,
 remove the installed PWA/native app and clear its site/app data to delete locally stored
 transcripts and pairings.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Weft — a human-readable identity for a TransportDescriptor, rendered IDENTICALLY on the station
-// (the `weft start` banner) and on the phone (the device "comms identifiers"). Showing the same
+// (the `weft run` banner) and on the phone (the device "comms identifiers"). Showing the same
 // string on both ends lets a user eyeball-confirm that laptop and phone are talking over the exact
 // same relay/endpoint when a pairing looks stuck.
 

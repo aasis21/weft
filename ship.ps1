@@ -26,7 +26,7 @@
   Neither the mobile web build nor the extension reads any env / `.env` for transport config.
   The mobile app learns the transport, URL, and anon key from the pairing QR the phone scans.
   The extension reads its transport pointer from ~/.weft/weft.config.json (written by
-  `weft set-transport`) and, for Supabase, its creds from ~/.weft/supabase.json (seeded by
+  `weft connection`) and, for Supabase, its creds from ~/.weft/supabase.json (seeded by
   the installer). This script never writes or overwrites either file. Nothing secret is
   written into the repo.
 
@@ -252,15 +252,15 @@ node "%~dp0weft.mjs" %*
             Warn "no $weftCliBundle - the standalone \`weft\` command was not (re)installed"
         }
         # Transport lives in a single file, ~/.weft/weft.config.json, written only by `weft
-        # set-transport` — ship.ps1 never touches it, so reinstalling/rebuilding the extension can
+        # connection` — ship.ps1 never touches it, so reinstalling/rebuilding the extension can
         # never silently overwrite (or be shadowed by) the user's chosen transport.
         $weftHome = Join-Path $env:USERPROFILE '.weft'
         New-Item -ItemType Directory -Force -Path $weftHome | Out-Null
         $weftConfig = Join-Path $weftHome 'weft.config.json'
         if (Test-Path $weftConfig) {
-            Ok "transport config untouched -> $weftConfig"
+            Ok "connection config untouched -> $weftConfig"
         } else {
-            Warn "no transport configured yet - run: weft set-transport supabase --url <url> --anon-key <key>"
+            Warn "no connection configured yet - run: weft connection supabase (or: weft connection devtunnel)"
         }
     } else { Info 'Not installing locally (pass -Install to update ~/.copilot/extensions/weft and reload the Copilot session)' }
 
@@ -282,7 +282,7 @@ node "%~dp0weft.mjs" %*
         # the agent should immediately call its `extensions_reload` tool to hot-load the new
         # extension.mjs from disk (no `copilot` restart needed). Outside the agent, restart `copilot`.
         Write-Host '  Local CLI: call the `extensions_reload` agent tool to hot-load the new bundle' -ForegroundColor Green
-        Write-Host '             (or restart `copilot` if not running under the agent); then /weft for the QR.' -ForegroundColor Green
+        Write-Host '             (or restart `copilot` if not running under the agent); then weft pair for the QR.' -ForegroundColor Green
     }
 }
 finally {

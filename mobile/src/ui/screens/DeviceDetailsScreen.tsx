@@ -671,7 +671,7 @@ export function DeviceDetailsScreen({
               <span className="device-action-icon" aria-hidden="true"><WarningGlyph /></span>
               <span>
                 <strong>Terminal unavailable</strong>
-                <small>Update Weft on a supported Windows laptop. If it is already current, enable <code>terminal.enabled</code> in <code>~/.weft/weft.config.json</code> and restart Station.</small>
+                <small>Update Weft on a supported Windows laptop. If it is already current, run <code>weft access terminal on</code> on the laptop.</small>
               </span>
             </p>
           ) : null}

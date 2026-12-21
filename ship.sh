@@ -186,7 +186,7 @@ if [ "$INSTALL" -eq 1 ]; then
     warn "no $weft_cli_bundle - the standalone 'weft' command was not (re)installed"
   fi
   # Transport lives in a single file, ~/.weft/weft.config.json, written only by `weft
-  # set-transport` - ship.sh never touches it, so reinstalling/rebuilding the extension can
+  # connection` - ship.sh never touches it, so reinstalling/rebuilding the extension can
   # never silently overwrite (or be shadowed by) the user's chosen transport.
   weft_home="$HOME/.weft"
   mkdir -p "$weft_home"
@@ -194,7 +194,7 @@ if [ "$INSTALL" -eq 1 ]; then
   if [ -f "$weft_config" ]; then
     ok "transport config untouched -> $weft_config"
   else
-    warn "no transport configured yet - run: weft set-transport supabase --url <url> --anon-key <key>"
+    warn "no connection configured yet - run: weft connection supabase (or: weft connection devtunnel)"
   fi
 else
   info "not installing locally (pass --install to update ~/.copilot/extensions/weft and reload the Copilot session)"
@@ -212,5 +212,5 @@ if [ "$SKIP_DEPLOY" -eq 0 ] && [ "$DRAFT" -eq 0 ]; then
   printf '\033[32m  Installer: curl -fsSL %s/install.sh | bash\033[0m\n' "$site_url"
 fi
 if [ "$INSTALL" -eq 1 ]; then
-  printf '\033[32m  Local CLI: restart copilot to load the new extension; run /weft to show the QR.\033[0m\n'
+  printf '\033[32m  Local CLI: restart copilot to load the new extension; run weft pair to show the QR.\033[0m\n'
 fi

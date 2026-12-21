@@ -42,7 +42,7 @@ through the private process in [`SECURITY.md`](./SECURITY.md).
 
 You are responsible for protecting pairing QR codes and paired devices, for the prompts
 and approvals you send through Weft, and for complying with the terms governing GitHub
-Copilot and any systems your session accesses. Run `weft start --new-device` if a QR or the
+Copilot and any systems your session accesses. Run `weft pair --new-phone` if a QR or the
 paired phone may have been exposed.
 
 ## No warranty

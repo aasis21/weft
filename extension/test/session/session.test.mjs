@@ -223,12 +223,13 @@ test("/weft shows, hides and reports status through Station", async () => {
   const { weft } = await startExtension(station);
   await waitFor(() => station.connections.length === 1, "hello");
   await sleep(30);
-  assert.match(await weft(""), /now shown on your paired phone/);
+  assert.match(await weft(""), /Station is running\./, "bare /weft reports status");
+  assert.match(await weft("show"), /now shown on your paired phone/);
   assert.match(await weft("hide"), /now hidden/);
   await waitFor(() => station.framesOf(PIPE_FRAME.VISIBILITY).length === 2, "visibility frames");
   assert.deepEqual(station.framesOf(PIPE_FRAME.VISIBILITY).map((frame) => frame.visible), [true, false]);
   assert.match(await weft("status"), /Station is running\. Your phone is not connected right now\. This session is visible/);
-  assert.match(await weft("pair"), /Usage: \/weft \[show\|hide\|status\]/);
+  assert.match(await weft("pair"), /Usage: \/weft \[status\|show\|hide\]/);
 });
 
 test("/weft reports clearly when Station is not running", async () => {

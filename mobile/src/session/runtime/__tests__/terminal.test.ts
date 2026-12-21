@@ -58,7 +58,7 @@ describe('device terminal runtime', () => {
     terminal().enter();
     terminal().open();
     expect(requests()).toHaveLength(0);
-    expect(terminal().getSnapshot().error).toContain('terminal.enabled');
+    expect(terminal().getSnapshot().error).toContain('weft access terminal on');
     client().emitStation(offerCapabilities(['device-terminal-v1']));
     terminal().open();
     terminal().open();

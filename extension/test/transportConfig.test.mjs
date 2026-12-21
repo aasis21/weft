@@ -106,7 +106,7 @@ test("saveDeviceName merges into weft.config.json without clobbering the transpo
 });
 
 // --- Supabase credentials live in a sibling file (~/.weft/supabase.json), independent of the
-// pointer above. This lets the installer seed hosted defaults once and `weft set-transport
+// pointer above. This lets the installer seed hosted defaults once and `weft connection
 // supabase` (no flags) flip the pointer without asking for creds again. --------------------
 
 test("loadSupabaseCredentials returns null when the file doesn't exist", () => {

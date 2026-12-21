@@ -571,7 +571,8 @@ export function createStation({
       });
       return;
     }
-    const mode = frame.permissionMode === "default" ? "default" : policy.launchPermissionMode;
+    // The phone may only narrow the policy: any explicit mode other than "allow-all" launches with "ask".
+    const mode = frame.permissionMode && frame.permissionMode !== "allow-all" ? "ask" : policy.launchPermissionMode;
     await launcher.launch({ requestId: frame.requestId, cwd: decision.path, mode, prompt: frame.prompt });
   }
 

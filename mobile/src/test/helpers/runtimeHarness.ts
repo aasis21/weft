@@ -100,7 +100,7 @@ export function makeRuntime(): RuntimeHarness {
       sessions: [...listOf(channelId).values()],
       folders: TEST_FOLDERS,
       capabilities: [],
-      launchPermissionMode: 'default',
+      launchPermissionMode: 'ask',
       ...extra,
     }));
     await flushAsync();

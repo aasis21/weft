@@ -73,7 +73,7 @@ describe('LandingScreen install command tabs accessibility', () => {
     expect(items[0]).toHaveTextContent('Install on your laptop');
     expect(items[1]).toHaveTextContent('Open Weft on your laptop');
     expect(items[1]).toHaveTextContent('Run weft to open Control Center');
-    expect(items[1]).toHaveTextContent('For terminal-only operation, use weft start');
+    expect(items[1]).toHaveTextContent('For terminal-only operation, use weft on');
     expect(items[2]).toHaveTextContent('Scan with the app or browser');
     expect(within(steps).queryByText(/\/weft/)).not.toBeInTheDocument();
     const setup = screen.getByRole('region', { name: 'How it works' });
@@ -103,7 +103,7 @@ describe('LandingScreen install command tabs accessibility', () => {
     await user.click(screen.getByText('Where does my work run? Can I leave my desk?'));
     expect(screen.getByText(/Open terminal creates or resumes one real laptop shell/)).toBeVisible();
     await user.click(screen.getByText('Who can see or control my session?'));
-    expect(screen.getByText('terminal.enabled: false')).toBeVisible();
+    expect(screen.getByText('weft access terminal off')).toBeVisible();
     expect(screen.getByText(/not through Copilot's approval flow/)).toBeVisible();
     expect(screen.getByText(/Terminal input and output are excluded from Weft diagnostic logs/)).toBeVisible();
   });

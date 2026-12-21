@@ -10,10 +10,10 @@ environment, and running program.
 ## Start on the laptop
 
 Terminal access is enabled by default on supported Windows laptops. Station must be running
-(it starts at sign-in after the first `weft start`):
+(it starts at sign-in after the first `weft on`):
 
 ```powershell
-weft start
+weft on
 ```
 
 Use your existing phone pairing. On the device page, select **Open terminal**.
@@ -23,8 +23,8 @@ reconnect to that terminal rather than creating another shell or window.
 Remote shell access is **enabled by default**. It grants the paired phone direct access
 with the local account's permissions; Copilot approval prompts do not mediate these
 commands. The default Start folder is only a starting directory, not a sandbox.
-To disable it, turn off **Allow the phone to open a terminal** under Control Center →
-**Phone access**, or set `terminal` to `false` in the `phoneAccess` section of
+To disable it, run `weft access terminal off`, turn off **Allow the phone to open a terminal**
+under Control Center → **Phone access**, or set `terminal` to `false` in the `phoneAccess` section of
 `~/.weft/weft.config.json`, preserving your other settings:
 
 ```json

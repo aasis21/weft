@@ -2,14 +2,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { attachTerminal, isTerminalReply, localTerminalDimensions } from "../src/terminalClient.mjs";
-import { parseStartOptions } from "../src/startOptions.mjs";
-
-test("terminal access is controlled by configuration, not startup flags", () => {
-  assert.equal(parseStartOptions().allowTerminal, undefined);
-  assert.throws(() => parseStartOptions(["--allow-terminal"]), /terminal.enabled/);
-  assert.throws(() => parseStartOptions(["--allow-termina"]));
-});
-
 test("visible terminal dimensions are bounded", () => {
   assert.deepEqual(localTerminalDimensions({ columns: 5000, rows: 10000 }), { cols: 240, rows: 100 });
   assert.deepEqual(localTerminalDimensions({ columns: 1, rows: 1 }), { cols: 20, rows: 5 });

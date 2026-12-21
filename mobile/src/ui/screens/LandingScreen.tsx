@@ -39,7 +39,7 @@ const STEPS = [
   {
     n: 2,
     title: 'Open Weft on your laptop',
-    body: 'Run weft to open Control Center, review Setup, and choose Start Station. For terminal-only operation, use weft start.',
+    body: 'Run weft to open Control Center, review Setup, and choose Start Station. For terminal-only operation, use weft on.',
   },
   {
     n: 3,
@@ -286,7 +286,7 @@ function SessionPreview(): JSX.Element {
     <figure className="product-preview" aria-label="Illustrative Weft session preview">
       <div className="preview-terminal">
         <span className="preview-label">On your laptop</span>
-        <code>$ weft start</code>
+        <code>$ weft on</code>
         <span>Device Station ready</span>
       </div>
       <div className="preview-phone">
@@ -556,7 +556,7 @@ export function LandingScreen({
           <details>
             <summary>What do I need to get started?</summary>
             <p>Node.js 20+, access to Copilot, and a phone with a current browser.
-              For Device Station launches, install a signed-in Copilot CLI and run <code>weft start</code>.
+              For Device Station launches, install a signed-in Copilot CLI and run <code>weft on</code>.
               In an existing local GitHub Copilot app session, open Weft pairing instead.
               Scan the QR with the Weft Android app or any phone browser. No separate Weft account is needed.
               Try the demo first without pairing or changing your files.</p>
@@ -578,7 +578,7 @@ export function LandingScreen({
               messages, not readable prompts or code; local history and pairing keys remain on your devices.
               Your paired phone can send prompts and answer Copilot&apos;s permission requests, so keep
               the phone and pairing QR private. Shared terminal access is enabled by default on supported
-              Windows laptops. Disable it with <code>terminal.enabled: false</code> in the laptop configuration.
+              Windows laptops. Turn it off on the laptop with <code>weft access terminal off</code>.
               Terminal commands run with your laptop
               account permissions, not through Copilot&apos;s approval flow.
               This does not change how GitHub Copilot processes your

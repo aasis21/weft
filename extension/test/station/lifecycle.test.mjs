@@ -5,7 +5,7 @@
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +13,7 @@ import {
   createEventLoopWatchdog, createWakeDetector, describeExitCode, legacyRelayTaskName, networkFingerprint,
   nextSupervisorDelay, readStationRestarts, runStationSupervisor, STATION_LAUNCH_AGENT_LABEL, stationLaunchAgentPath,
   stationLaunchAgentPlist, stationServiceOperation, stationSupervisorScript, stationTaskName, stationTaskScript,
-  stationStopMarkerPath, waitForStationStatus,
+  stationStopMarkerPath, STATION_SUPERVISOR_FILE, waitForStationStatus,
 } from "../../src/station/lifecycle.mjs";
 import { readStationStatusFile, writeStationStatusFile } from "../../src/station/statusFile.mjs";
 
@@ -107,6 +107,24 @@ describe("Windows scheduled task", () => {
     assertPowerShellParses(script);
   });
 
+  test("stop and a replacing start end this home's supervisors; an already running Station is left alone", () => {
+    const stop = stationTaskScript("stop", { baseDir: "C:\\Users\\a\\.weft", cliPath: "C:\\Weft\\weft.mjs" });
+    assert.ok(stop.indexOf("Stop-ScheduledTask -TaskName $taskName") < stop.indexOf("$straySupervisors=Stop-WeftSupervisors"));
+    assert.ok(stop.indexOf("$straySupervisors=Stop-WeftSupervisors") < stop.indexOf("$strayWorkers=Stop-WeftProcesses"), "no supervisor is left to restart a worker");
+    assert.ok(stop.includes("$supervisorRecordPath='C:\\Users\\a\\.weft\\station-supervisor.json'"));
+    assert.ok(stop.includes("$supervisorHomeMarker='$weftHome=''C:\\Users\\a\\.weft'''"));
+    assert.ok(stop.includes("$supervisorWorkerMarker='& $nodeExecutable $weftCli ''__background-worker'' ''station'' $weftHome'"));
+    assert.match(stop, /\$recorded\.ProcessName -eq 'powershell' -and \[string\]\$recorded\.StartTime\.ToFileTimeUtc\(\) -eq \[string\]\$record\.processStartedAt/,
+      "a recorded PID counts only while it is still that powershell.exe");
+    const start = stationTaskScript("start", { baseDir: "C:\\Users\\a\\.weft", cliPath: "C:\\Weft\\weft.mjs" });
+    const replace = start.slice(start.indexOf("$outcome='started'"));
+    assert.ok(replace.indexOf("Wait-TaskStopped $taskName") < replace.indexOf("if ((Stop-WeftSupervisors) -gt 0)"));
+    assert.ok(replace.indexOf("if ((Stop-WeftSupervisors) -gt 0)") < replace.indexOf("Start-ScheduledTask"));
+    assert.equal(start.slice(0, start.indexOf("$outcome='started'")).match(/^\s*(?:if \(\()?Stop-WeftSupervisors/m), null, "the already-running branch keeps its supervisor");
+    assertPowerShellParses(stop);
+    assertPowerShellParses(start);
+  });
+
   test("status reports the trigger, installation and leftover relay task", () => {
     const script = stationTaskScript("status", { baseDir: "C:\\Users\\a\\.weft", cliPath: "C:\\Weft\\weft.mjs" });
     assert.match(script, /autostart=\(Test-LogonTrigger \$existingTask\)/);
@@ -155,6 +173,9 @@ describe("supervisor", () => {
     assert.match(script, /if \(Test-Path -LiteralPath \$stopMarkerPath\) \{ exit 0 \}/);
     assert.match(script, /\$delayInitialMs=1000[\s\S]*\$delayMaxMs=30000[\s\S]*\$healthyRunSeconds=60/);
     assert.match(script, /Get-Random -Minimum 0\.0 -Maximum 1\.0/);
+    assert.ok(script.includes("$supervisorRecordPath='C:\\Users\\a\\.weft\\station-supervisor.json'"));
+    assert.match(script, /pid=\$PID; processStartedAt=\[string\]\(Get-Process -Id \$PID\)\.StartTime\.ToFileTimeUtc\(\)/);
+    assert.equal(script.match(/if \(Test-ConsoleHostGone\) \{ exit 0 \}/g).length, 2, "checked before each worker and after it exits");
     assertPowerShellParses(script);
   });
 
@@ -186,6 +207,112 @@ describe("supervisor", () => {
     assert.equal(describeExitCode(0xC000013A).code, "0xC000013A");
     assert.equal(describeExitCode(null).code, "unknown");
   });
+});
+
+// Real Windows supervisors and the real stop script against temporary homes only. The worker is a fixture,
+// and the stop script finds no scheduled task for these homes, so no task is created or changed.
+describe("Windows supervisor processes", { skip: process.platform !== "win32" }, () => {
+  const WORKER = `import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+const home = process.argv[4];
+const mode = process.env.WEFT_TEST_WORKER;
+if (mode === "stop") writeFileSync(join(home, "station.stop"), "stopped");
+else if (mode === "sleep") { writeFileSync(join(home, "worker.pid"), String(process.pid)); setTimeout(() => {}, 120_000); }
+else setTimeout(() => {}, 300);
+`;
+  const encoded = (script) => Buffer.from(script, "utf16le").toString("base64");
+  const isAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const killTree = (pid) => { try { execFileSync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true }); } catch { /* Already gone. */ } };
+  const startTime = (pid) => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `(Get-Process -Id ${pid}).StartTime.ToFileTimeUtc()`], { encoding: "utf8", windowsHide: true }).trim();
+  async function until(check, what, timeoutMs = 30_000) {
+    const deadline = Date.now() + timeoutMs;
+    while (!check()) {
+      if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`);
+      await new Promise((done) => setTimeout(done, 200));
+    }
+  }
+  function fixture(root, name) {
+    const home = join(root, name);
+    mkdirSync(home, { recursive: true });
+    const worker = join(root, "worker.mjs");
+    writeFileSync(worker, WORKER);
+    return { home, worker };
+  }
+  function startSupervisor({ home, worker }, mode, { pids }) {
+    const script = stationSupervisorScript({ baseDir: home, cliPath: worker, nodePath: process.execPath });
+    const child = spawn("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded(script)], {
+      env: { ...process.env, WEFT_TEST_WORKER: mode }, stdio: "ignore", windowsHide: true,
+    });
+    pids.push(child.pid);
+    return child;
+  }
+  const recordOf = (home) => { try { return JSON.parse(readFileSync(join(home, STATION_SUPERVISOR_FILE), "utf8")); } catch { return null; } };
+
+  test("the supervisor records its PID and start time, and exits at the stop marker", { timeout: 60_000 }, () => withHome(async (root) => {
+    const pids = [];
+    try {
+      const target = fixture(root, "home");
+      const child = startSupervisor(target, "stop", { pids });
+      const [code] = await new Promise((done) => child.once("exit", (...result) => done(result)));
+      assert.equal(code, 0);
+      const record = recordOf(target.home);
+      assert.equal(record.pid, child.pid);
+      assert.match(record.processStartedAt, /^\d{17,}$/, "Windows file time of the process start");
+    } finally {
+      pids.forEach(killTree);
+    }
+  }));
+
+  test("stop ends this home's recorded supervisor, orphans and their workers, never another home's", { timeout: 90_000 }, () => withHome(async (root) => {
+    const pids = [];
+    try {
+      const target = fixture(root, "home");
+      const other = fixture(root, "other");
+      const orphan = startSupervisor(target, "sleep", { pids });
+      const decoy = startSupervisor(other, "sleep", { pids });
+      await until(() => existsSync(join(target.home, "worker.pid")) && existsSync(join(other.home, "worker.pid")), "both workers");
+      const worker = Number(readFileSync(join(target.home, "worker.pid"), "utf8"));
+      // The record names an unrelated PowerShell with its true start time: ended through the record alone.
+      const recorded = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 120"], { stdio: "ignore", windowsHide: true });
+      pids.push(recorded.pid);
+      await until(() => { try { startTime(recorded.pid); return true; } catch { return false; } }, "recorded process");
+      writeFileSync(join(target.home, STATION_SUPERVISOR_FILE), JSON.stringify({ pid: recorded.pid, processStartedAt: startTime(recorded.pid) }));
+      // The other home's record names its supervisor with a wrong start time: a reused PID is never trusted.
+      writeFileSync(join(other.home, STATION_SUPERVISOR_FILE), JSON.stringify({ pid: decoy.pid, processStartedAt: "1" }));
+      const stop = stationTaskScript("stop", { baseDir: target.home, cliPath: target.worker });
+      const output = execFileSync("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded(stop)], { encoding: "utf8", windowsHide: true });
+      assert.equal(JSON.parse(output.trim().split(/\r?\n/).pop()).wasRunning, true);
+      await until(() => !isAlive(orphan.pid) && !isAlive(worker) && !isAlive(recorded.pid), "this home's supervisor tree to end", 15_000);
+      assert.equal(isAlive(decoy.pid), true, "another home's supervisor keeps running");
+      assert.equal(isAlive(Number(readFileSync(join(other.home, "worker.pid"), "utf8"))), true, "and so does its worker");
+      assert.equal(existsSync(join(target.home, STATION_SUPERVISOR_FILE)), false);
+    } finally {
+      pids.forEach(killTree);
+    }
+  }));
+
+  test("a supervisor whose console host is gone exits instead of restarting workers forever", { timeout: 90_000 }, () => withHome(async (root) => {
+    const pids = [];
+    try {
+      const target = fixture(root, "home");
+      const script = stationSupervisorScript({ baseDir: target.home, cliPath: target.worker, nodePath: process.execPath });
+      // A short-lived parent stands in for the headless conhost that Stop-ScheduledTask ends. Start-Process
+      // gives the supervisor its own (hidden) console, which outlives the parent like the real orphan did.
+      const parent = spawn("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+        `Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList '-NoLogo','-NoProfile','-NonInteractive','-EncodedCommand','${encoded(script)}'; Start-Sleep -Seconds 6`,
+      ], { env: { ...process.env, WEFT_TEST_WORKER: "quick" }, stdio: "ignore", windowsHide: true });
+      pids.push(parent.pid);
+      await until(() => recordOf(target.home), "supervisor record");
+      const supervisor = recordOf(target.home).pid;
+      pids.push(supervisor);
+      assert.equal(isAlive(supervisor), true);
+      await until(() => !isAlive(parent.pid), "parent exit", 15_000);
+      await until(() => !isAlive(supervisor), "supervisor exit", 20_000);
+      assert.equal(existsSync(stationStopMarkerPath(target.home)), false, "it exited on the missing console, not the stop marker");
+    } finally {
+      pids.forEach(killTree);
+    }
+  }));
 });
 
 describe("event-loop watchdog", () => {
@@ -363,7 +490,7 @@ describe("status file", () => {
     assert.equal(status.updatedAt, 123);
   }));
 
-  test("weft start waits for a live Station that reported after the start", async () => {
+  test("weft on waits for a live Station that reported after the start", async () => {
     let reads = 0;
     let now = 1_000;
     const status = await waitForStationStatus({

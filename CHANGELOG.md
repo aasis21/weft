@@ -5,6 +5,56 @@ with the Weft extension and mobile app.
 
 ## Unreleased
 
+## 0.3.3
+
+**Breaking: new command names.** The `weft` commands now read as what they do, grouped in
+`weft help` as Station, Phone, Phone access, Connection, Logs and Install. The old names are
+gone (no aliases). `weft update` from 0.3.2 or earlier migrates everything by itself: it
+restarts Station on the new version, renames the stored launch permission `default` to `ask`,
+removes leftover 0.2 settings and reloads open sessions. Pairing and settings are kept, and
+there is nothing to run by hand. The installers and uninstallers use the new names.
+
+| Old | New |
+|---|---|
+| `weft start` | `weft on` (always registers the sign-in trigger) |
+| `weft start --no-autostart` | removed; `weft on` always starts at sign-in |
+| `weft start --foreground` | `weft run` |
+| `weft start --new-device`, `--rotate-pairing` | `weft pair --new-phone` |
+| `weft stop` | `weft off` |
+| — | `weft restart` (new: restart Station, keeping autostart) |
+| `weft rotate-pairing` | `weft pair --new-phone` |
+| `weft set-name <name>`, `weft show-name` | `weft name [<name>]` (setting it restarts a running Station) |
+| `weft add-project <name> <path> [--default]` | `weft access add <path> [--name <name>] [--default] [--no-start] [--no-files]` |
+| `weft remove-project <name>` | `weft access remove <name-or-path>` |
+| `weft set-default <name>` | `weft access default <name-or-path>` |
+| `weft list-projects` | `weft access` (the whole phone access policy) |
+| `weft set-permission <default\|allow-all>`, `weft show-permission` | `weft access permission <ask\|allow-all>`, `weft access` |
+| — | `weft access terminal <on\|off>` (new) |
+| `weft set-transport <supabase\|devtunnel\|clear>`, `weft show-transport` | `weft connection [devtunnel\|supabase]` |
+| `weft set-logging <on\|off>`, `weft show-logging` | `weft logs [on\|off]` |
+| `weft clean-install [--yes]` | `weft reset [--yes]` |
+| `/weft` (showed the session) | `/weft` reports status, like `/weft status`; `/weft show` shows the session |
+
+- `weft access add` shares a folder with Start and Files on; its name defaults to the
+  folder's own name. A folder added by name can be removed or made the default by name or
+  path.
+- `weft status` reads "Connection" instead of "Transport", "2 shown · 0 hidden" for
+  sessions, and one phone line such as `connected · active until 11:20` or
+  `not connected · last seen 10:02`. Control Center and the docs say "connection" and
+  "folder" where they said "transport" and "project".
+- The phone's **Ask first** launch choice is stored and sent as `ask`; Station launches any
+  phone request other than `allow-all` with Copilot's normal approvals.
+- **Fixed:** after an update or restart on Windows, the old Station supervisor could keep running
+  on its own and restart a failing worker forever (exit 0xC0000142, a climbing restart count in
+  `weft status`). Since 0.3.1, stopping the scheduled task ended only its console host. The
+  supervisor now records itself and exits when its console host is gone, and `weft off`,
+  `weft on` and `weft restart` also end this laptop's leftover supervisors, including ones from
+  earlier versions, so the restart that `weft update` does cleans up an existing orphan.
+- **Fixed:** `weft rotate-pairing` replaced the laptop identity without restarting Station,
+  so the running Station kept the old keys and the QR stayed stale. It is gone;
+  `weft pair --new-phone` stops Station, replaces the identity, starts Station and then
+  prints the new QR.
+
 ## 0.3.2
 
 - Android app release for 0.3. The in-app demo now delivers messages in order, so its Files

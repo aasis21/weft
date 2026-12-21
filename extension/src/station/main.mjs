@@ -12,6 +12,7 @@ import { STREAM_STORE_DIRECTORY_NAME } from "../session/streamStore.mjs";
 import { sweepStrandedTempFiles, weftHome } from "../weftHome.mjs";
 import { createStationNetwork } from "./network.mjs";
 import { createStation } from "./station.mjs";
+import { migrateWeftConfig } from "./policy.mjs";
 import { clearStationStatusFile, readStationStatusFile, writeStationStatusFile } from "./statusFile.mjs";
 
 export const ENDED_SESSION_RETENTION_MS = 24 * 60 * 60_000;
@@ -61,6 +62,11 @@ export async function runStation({
   sweepDelayMs = SWEEP_DELAY_MS,
 } = {}) {
   const startedAt = Date.now();
+  try {
+    if (migrateWeftConfig({ baseDir })) log("station.config_migrated", {});
+  } catch (error) {
+    log("station.config_migration_failed", { code: error?.code ?? error?.name ?? "Error" }, "warn");
+  }
   const identity = await getOrCreatePersistedIdentity({ baseDir });
   let station = null;
   let statusTimer = null;

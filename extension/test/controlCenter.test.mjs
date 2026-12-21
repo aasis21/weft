@@ -133,7 +133,7 @@ test("private local API rejects unauthenticated, cross-origin, forged-host and i
   assert.equal(forged, 403);
   assert.equal((await h.post({ id: randomUUID(), action: "execute-shell", payload: {} })).status, 400);
   assert.equal((await h.post({ id: randomUUID(), action: "relay.stop", payload: {} })).status, 400);
-  assert.equal((await h.post({ id: randomUUID(), action: "project.add", payload: { name: "work", path: "x".repeat(70_000) } })).status, 400);
+  assert.equal((await h.post({ id: randomUUID(), action: "access.folder.add", payload: { name: "work", path: "x".repeat(70_000) } })).status, 400);
   assert.equal((await h.get("/api/state")).headers.get("cache-control"), "no-store");
 });
 test("accepted operation is deduplicated, tracks real completion, and keeps host alive", async (t) => {
@@ -188,7 +188,7 @@ test("real UI host launches independently, reuses its identity and changes only 
   const id = randomUUID();
   await fetch(record.origin + "/api/operations", { method: "POST",
     headers: { Cookie: cookie, Origin: record.origin, "Content-Type": "application/json" },
-    body: JSON.stringify({ id, action: "project.add", payload: { name: "native-test", path: baseDir } }),
+    body: JSON.stringify({ id, action: "access.folder.add", payload: { name: "native-test", path: baseDir, files: false } }),
   });
   const get = (path) => fetch(record.origin + path, { headers: { Cookie: cookie } });
   assert.equal((await completed(get, id)).state, "succeeded");
@@ -209,7 +209,7 @@ test("native local Control Center starts and stops a real isolated background St
     await rm(baseDir, { recursive: true, force: true });
   });
   saveTransportConfig({ kind: "local" }, { baseDir });
-  await management.execute("project.add", { name: "test", path: baseDir });
+  await management.execute("access.folder.add", { name: "test", path: baseDir, files: false });
   const h = await host(t, management, { baseDir, cliPath });
   async function nativeOperation(action, payload) {
     const id = randomUUID();

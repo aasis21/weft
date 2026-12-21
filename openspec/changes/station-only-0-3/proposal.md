@@ -4,7 +4,7 @@ Weft 0.2 kept one relay link per activated Copilot session, a separate relay pro
 task, per-session pairing and a registry of live session records. Station logged 3,913
 transport disconnects in 3.5 days, and one outage lasted 54 hours because an unreachable
 public tunnel was treated as "laptop offline" and the `devtunnel host` was never restarted.
-Background tasks had no triggers, so a reboot or sign-out needed a manual `weft start`.
+Background tasks had no triggers, so a reboot or sign-out needed a manual `weft start` (now `weft on`).
 Sessions with no phone still sent heartbeats, and the phone saw "owner unknown" whenever
 Station could not prove which process owned a session.
 
@@ -14,7 +14,7 @@ Station could not prove which process owned a session.
   Per-session pairing, per-session QR codes, `/weft` pairing, the Copilot app pairing canvas,
   session takeover, link recovery, the live session registry, open requests and the
   separate relay process and task are removed. No compatibility with 0.2.x; pair once more.
-- One scheduled task `Weft-station-<hash>` with a sign-in trigger (`--no-autostart` to skip),
+- One scheduled task `Weft-station-<hash>` with a sign-in trigger (`weft on`),
   a supervisor that restarts Station after any exit, an event-loop watchdog and wake/network
   detection. The 0.2 relay task is removed automatically. macOS LaunchAgent, best effort.
 - Station runs the Dev Tunnel relay hub in-process and supervises `devtunnel host`; two

@@ -126,6 +126,6 @@ test.describe('documentation without JavaScript', () => {
       .getByRole('link', { name: 'Command reference', exact: true }).click();
     await expect(page).toHaveURL(/#commands$/);
     await expect(page.locator('#commands-title')).toBeInViewport();
-    await expect(page.locator('#commands')).toContainText('weft start --new-device');
+    await expect(page.locator('#commands')).toContainText('weft pair --new-phone');
   });
 });

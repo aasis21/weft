@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-// The `weft` CLI: module structure, command dispatch, settings commands, Station command options,
-// and `weft update` (check, repair, integrity rollback, native runtime migration). Commands run
-// the real bin/weft.mjs against temporary homes and loopback release servers.
-import { describe, test } from "node:test";
+// The `weft` CLI: module structure, command dispatch and help, the name, connection, logs and
+// phone access commands, Station commands that need no running Station, and `weft update` (check,
+// repair, integrity rollback, native runtime migration, the post-update step). Commands run the
+// real bin/weft.mjs against temporary homes and loopback release servers.
+import { after, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import path, { dirname, join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { resolveVersion } from "../src/version.mjs";
-import { parseStartOptions } from "../src/startOptions.mjs";
+import { writeStationStatusFile } from "../src/station/statusFile.mjs";
 import { RELEASE_BUNDLE_NAMES, RELEASE_SKILL_NAME, releaseInstallDescriptor } from "../../scripts/release-layout.mjs";
 import { NATIVE_TARGETS, nativeAssetName, nativeRuntimeDescriptor, requiredNativeFiles } from "../../scripts/native-runtime.mjs";
 import { packageNativeRuntime } from "../../scripts/package-native-runtime.mjs";
@@ -21,6 +22,17 @@ import { packageNativeRuntime } from "../../scripts/package-native-runtime.mjs";
 const execFileAsync = promisify(execFile);
 const cliPath = resolve(dirname(fileURLToPath(import.meta.url)), "..", "bin", "weft.mjs");
 const currentVersion = resolveVersion();
+// Stands in for the newly installed weft.mjs: records how `weft update` hands over to it.
+const AFTER_UPDATE_STUB = Buffer.from(
+  "import { writeFileSync } from 'node:fs';\nwriteFileSync(new URL('./after-update.json', import.meta.url), JSON.stringify(process.argv.slice(2)));\n",
+);
+
+/** Run the CLI with WEFT_HOME (and optional extra environment) set; rejects on a non-zero exit. */
+function weft(home, args, env = {}) {
+  return execFileAsync(process.execPath, [cliPath, ...args], {
+    env: { ...process.env, NO_COLOR: "1", WEFT_HOME: home, ...env }, timeout: 30_000, windowsHide: true,
+  });
+}
 
 // The command dispatch must be the LAST thing the module does. A long-running command awaited at
 // the top level suspends module evaluation forever, so every top-level `const` below it stays
@@ -128,33 +140,29 @@ test("bare weft opens the dashboard while explicit help and UI status do not", a
   assert.match(browser.stdout, /TEST_CONTROL_CENTER_OPENED browser=true/);
 });
 
-test("logging CLI commands persist the device switch without changing other configuration or history", async () => {
+test("weft logs shows and switches local diagnostics without changing other configuration or history", async () => {
   const home = mkdtempSync(path.join(tmpdir(), "weft-cli-logging-"));
   const configPath = path.join(home, "weft.config.json");
   const historyPath = path.join(home, "session.log");
   writeFileSync(configPath, JSON.stringify({ deviceName: "kept-device", custom: { retained: true } }));
   writeFileSync(historyPath, "untouched history");
-  const run = (...args) => promisify(execFile)(process.execPath, [cliPath, ...args],
-    { env: { ...process.env, WEFT_HOME: home }, timeout: 20_000, windowsHide: true });
   try {
-    assert.match((await run("show-logging")).stdout, /logging: on/);
-    await run("set-logging", "off");
+    assert.match((await weft(home, ["logs"])).stdout, /Local diagnostics: on/);
+    await weft(home, ["logs", "off"]);
     const config = JSON.parse(readFileSync(configPath, "utf8"));
     assert.equal(config.diagnostics.enabled, false);
     assert.equal(config.deviceName, "kept-device");
     assert.deepEqual(config.custom, { retained: true });
-    assert.match((await run("show-logging")).stdout, /logging: off/);
-    assert.match((await run("logs")).stdout, /Local diagnostics: off/);
-    await assert.rejects(run("set-logging", "invalid"), /Usage: weft set-logging/);
+    assert.match((await weft(home, ["logs"])).stdout, /Local diagnostics: off/);
+    await assert.rejects(weft(home, ["logs", "invalid"]), /Usage: weft logs \[on\|off\]/);
     assert.equal(JSON.parse(readFileSync(configPath, "utf8")).diagnostics.enabled, false);
-    await run("set-logging", "on");
+    await weft(home, ["logs", "on"]);
     assert.equal(JSON.parse(readFileSync(configPath, "utf8")).diagnostics.enabled, true);
     assert.equal(readFileSync(historyPath, "utf8"), "untouched history");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
 });
-
 
 function adjacentVersion(direction) {
   const [major, minor, patch] = currentVersion
@@ -318,6 +326,7 @@ test("new updater repairs an expanded same-version bundle set left incomplete by
   const payloads = Object.fromEntries(
     [...bundles, RELEASE_SKILL_NAME].map((name) => [name, Buffer.from(`expanded:${name}`)]),
   );
+  payloads["weft.mjs"] = AFTER_UPDATE_STUB;
   for (const name of packageNativeRuntime(releaseDir)) payloads[name] = readFileSync(join(releaseDir, name));
   const files = Object.fromEntries(Object.entries(payloads).map(([name, bytes]) => [
     name, { bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") },
@@ -342,9 +351,6 @@ test("new updater repairs an expanded same-version bundle set left incomplete by
   writeFileSync(join(installDir, "extension.mjs"), "corrupt old transaction");
   writeFileSync(join(skillDir, "SKILL.md"), payloads[RELEASE_SKILL_NAME]);
   writeFileSync(join(home, "pairing-sentinel.json"), '{"paired":true}');
-  const leftoverBackup = join(installDir, "node_modules", ".node-pty.123.456.backup");
-  mkdirSync(join(leftoverBackup, "prebuilds"), { recursive: true });
-  writeFileSync(join(leftoverBackup, "prebuilds", "pty.node"), "old native runtime");
   try {
     const result = await execFileAsync(process.execPath, [cliPath, "update"], {
       env: {
@@ -355,8 +361,8 @@ test("new updater repairs an expanded same-version bundle set left incomplete by
       timeout: 30_000,
     });
     assert.match(result.stdout, new RegExp(`Updated to Weft ${currentVersion.replaceAll(".", "\\.")}`));
-    assert.equal(existsSync(leftoverBackup), false, "leftover node-pty backup folders are removed after the update");
-    assert.match(result.stdout, /Removed 1 leftover node-pty backup folder/);
+    assert.deepEqual(JSON.parse(readFileSync(join(installDir, "after-update.json"), "utf8")), ["__after-update", currentVersion],
+      "the newly installed CLI finishes the update");
     assert.deepEqual(readFileSync(join(installDir, futureBundle)), payloads[futureBundle]);
     assert.deepEqual(readFileSync(join(installDir, "extension.mjs")), payloads["extension.mjs"]);
     assert.equal(readFileSync(join(home, "pairing-sentinel.json"), "utf8"), '{"paired":true}');
@@ -448,7 +454,7 @@ test("same-version update repairs a legacy JavaScript-only installation", {
   mkdirSync(installDir);
   mkdirSync(home);
   const bundleNames = ["extension.mjs", "weft.mjs"];
-  const payloads = new Map(bundleNames.map((name) => [name, Buffer.from(`same-version:${name}`)]));
+  const payloads = new Map(bundleNames.map((name) => [name, name === "weft.mjs" ? AFTER_UPDATE_STUB : Buffer.from(`same-version:${name}`)]));
   payloads.set("weft-skill.md", Buffer.from("fixture skill"));
   for (const name of packageNativeRuntime(release)) payloads.set(name, readFileSync(join(release, name)));
   for (const name of bundleNames) writeFileSync(join(installDir, name), payloads.get(name));
@@ -496,55 +502,151 @@ test("same-version update repairs a legacy JavaScript-only installation", {
   }
 });
 
-describe("Station commands", () => {
-  test("start options accept --no-autostart, --foreground and --new-device and reject unknown flags", () => {
-    assert.deepEqual(parseStartOptions(), { help: false, newDevice: false });
-    assert.deepEqual(parseStartOptions(["--help"]), { help: true, newDevice: false });
-    assert.deepEqual(parseStartOptions(["--no-autostart"]), { help: false, newDevice: false, noAutostart: true });
-    assert.equal(parseStartOptions(["--foreground"]).foreground, true);
-    assert.equal(parseStartOptions(["--rotate-pairing"]).newDevice, true);
-    assert.throws(() => parseStartOptions(["--bogus"]), /Unknown option for weft start: --bogus[\s\S]*weft start --help/);
+describe("commands", () => {
+  const scratch = mkdtempSync(join(tmpdir(), "weft-cli-scratch-"));
+  after(() => rmSync(scratch, { recursive: true, force: true }));
+
+  test("help groups the command set and hides internals and removed commands", async () => {
+    const { stdout } = await weft(scratch, ["help"]);
+    for (const heading of ["Station", "Phone", "Phone access", "Connection", "Logs", "Install"]) assert.match(stdout, new RegExp(`^${heading}$`, "m"));
+    for (const command of ["weft on", "weft off", "weft restart", "weft run", "weft pair --new-phone", "weft name [<name>]",
+      "weft access add <path>", "weft access permission <ask|allow-all>", "weft connection <devtunnel|supabase>", "weft logs <on|off>", "weft reset [--yes]"]) {
+      assert.ok(stdout.includes(command), command);
+    }
+    assert.doesNotMatch(stdout, /weft start|weft stop|weft install|terminal attach|__after-update|set-|show-|project|rotate|clean-install/);
   });
 
-  test("start help documents autostart and replacing an older Station", async () => {
-    const { stdout } = await execFileAsync(process.execPath, [cliPath, "start", "--help"], { timeout: 20_000, windowsHide: true });
-    assert.match(stdout, /--no-autostart/);
-    assert.match(stdout, /replaces a Station from an earlier version or another installation/);
-  });
-
-  test("the 0.2 relay commands are gone and signin validates its options", async () => {
-    await assert.rejects(execFileAsync(process.execPath, [cliPath, "devtunnel", "status"], { timeout: 20_000, windowsHide: true }),
-      /Unknown command: devtunnel/);
-    await assert.rejects(execFileAsync(process.execPath, [cliPath, "signin", "--bogus"], { timeout: 20_000, windowsHide: true }),
-      /Usage: weft signin \[--github\] \[--device-code\]/);
-    const { stdout } = await execFileAsync(process.execPath, [cliPath, "help"], { timeout: 20_000, windowsHide: true });
-    assert.match(stdout, /weft signin/);
-    assert.doesNotMatch(stdout, /weft devtunnel/);
-  });
-
-  test("set-transport writes the choice without starting Station when it is not running", async () => {
-    const home = mkdtempSync(join(tmpdir(), "weft-cli-transport-"));
+  test("removed commands are unknown; start is only the 0.3.2 updater's entry into the post-update step", async () => {
+    const home = mkdtempSync(join(tmpdir(), "weft-cli-removed-"));
     try {
-      const { stdout } = await execFileAsync(process.execPath, [cliPath, "set-transport", "devtunnel"],
-        { env: { ...process.env, WEFT_HOME: home }, timeout: 20_000, windowsHide: true });
-      assert.match(stdout, /Transport set to devtunnel/);
-      assert.deepEqual(JSON.parse(readFileSync(join(home, "weft.config.json"), "utf8")).transport, { kind: "devtunnel" });
+      for (const command of ["stop", "set-transport", "show-name", "add-project", "list-projects", "set-permission", "rotate-pairing", "clean-install", "set-logging"]) {
+        await assert.rejects(weft(home, [command]), new RegExp(`Unknown command: ${command}\\. Run \`weft help\``));
+      }
+      await assert.rejects(weft(home, ["start"]), /Unknown command: start\. Use `weft on`/);
+      await assert.rejects(weft(home, ["start"], { WEFT_START_REASON: "manual" }), /Unknown command: start\. Use `weft on`/);
+      await assert.rejects(weft(home, ["start", "--new-device"], { WEFT_START_REASON: "update" }), /Unknown command: start/);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("the post-update step migrates settings and cleans up, from both the new and the 0.3.2 updater", async () => {
+    for (const entry of [["__after-update", currentVersion], ["start"]]) {
+      const root = mkdtempSync(join(tmpdir(), "weft-cli-after-update-"));
+      const home = join(root, "home");
+      const installDir = join(root, "extension");
+      mkdirSync(home);
+      writeFileSync(join(home, "weft.config.json"), JSON.stringify({
+        pairing: { persistent: true }, phoneAccess: { folders: [], launchPermissionMode: "default" },
+      }));
+      const leftoverBackup = join(installDir, "node_modules", ".node-pty.123.456.backup");
+      mkdirSync(leftoverBackup, { recursive: true });
+      try {
+        const { stdout } = await weft(home, entry, { WEFT_INSTALL_DIR: installDir, ...(entry[0] === "start" ? { WEFT_START_REASON: "update" } : {}) });
+        assert.match(stdout, /Station is not running; `weft on` starts it/, entry[0]);
+        assert.match(stdout, /Removed 1 leftover node-pty backup folder/);
+        assert.equal(existsSync(leftoverBackup), false);
+        const config = JSON.parse(readFileSync(join(home, "weft.config.json"), "utf8"));
+        assert.equal(config.phoneAccess.launchPermissionMode, "ask");
+        assert.equal("pairing" in config, false);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+    await assert.rejects(weft(scratch, ["__after-update", "not a version"]), /Invalid post-update version/);
+  });
+
+  test("signin validates its options", async () => {
+    await assert.rejects(weft(scratch, ["signin", "--bogus"]), /Usage: weft signin \[--github\] \[--device-code\]/);
+  });
+
+  test("name shows the computer name until one is set, and a stopped Station is not started", async () => {
+    const home = mkdtempSync(join(tmpdir(), "weft-cli-name-"));
+    try {
+      assert.match((await weft(home, ["name"])).stdout, new RegExp(`Device name: ${hostname().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\(the computer name`));
+      assert.match((await weft(home, ["name", "Work", "laptop"])).stdout, /Device name set to "Work laptop"\./);
+      assert.equal((await weft(home, ["name"])).stdout.trim(), "Device name: Work laptop");
       assert.equal(existsSync(join(home, "station-status.json")), false);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
   });
 
-  test("launch permission mode is stored in the phone access policy, and pair needs a running Station", async () => {
-    const home = mkdtempSync(join(tmpdir(), "weft-cli-permission-"));
-    const run = (...argv) => execFileAsync(process.execPath, [cliPath, ...argv], { env: { ...process.env, WEFT_HOME: home }, timeout: 20_000, windowsHide: true });
+  test("connection shows and switches the connection without starting a stopped Station", async () => {
+    const home = mkdtempSync(join(tmpdir(), "weft-cli-connection-"));
     try {
-      await run("set-permission", "default");
-      assert.match((await run("show-permission")).stdout, /permissions: Default/);
-      await run("set-permission", "allow-all");
-      assert.match((await run("show-permission")).stdout, /permissions: Allow all/);
-      await assert.rejects(run("set-permission", "everything"), /Usage: weft set-permission/);
-      await assert.rejects(run("pair"), /Station is not running/);
+      assert.match((await weft(home, ["connection"])).stdout, /no connection configured\. Run `weft connection devtunnel`/);
+      const { stdout } = await weft(home, ["connection", "devtunnel"]);
+      assert.match(stdout, /Connection set to devtunnel/);
+      assert.match(stdout, /Run `weft pair`/);
+      assert.deepEqual(JSON.parse(readFileSync(join(home, "weft.config.json"), "utf8")).transport, { kind: "devtunnel" });
+      assert.match((await weft(home, ["connection", "devtunnel"])).stdout, /Connection is already devtunnel/);
+      assert.match((await weft(home, ["connection"])).stdout, /Connection {2}devtunnel/);
+      await assert.rejects(weft(home, ["connection", "supabase"]), /Supabase credentials not found/);
+      await assert.rejects(weft(home, ["connection", "clear"]), /Usage: weft connection \[devtunnel\|supabase\]/);
+      assert.equal(existsSync(join(home, "station-status.json")), false);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("access shows and edits the phone access policy", async () => {
+    const home = mkdtempSync(join(tmpdir(), "weft-cli-access-"));
+    const folder = join(home, "my-app");
+    mkdirSync(folder);
+    try {
+      assert.match((await weft(home, ["access"])).stdout, /None yet\. Share one with `weft access add <path>`/);
+      assert.match((await weft(home, ["access", "add", folder, "--default", "--no-files"])).stdout, /Phone access: my-app \(default\) · start sessions · /);
+      await weft(home, ["access", "add", folder, "--name", "App"]);
+      await weft(home, ["access", "terminal", "off"]);
+      await weft(home, ["access", "permission", "ask"]);
+      const shown = (await weft(home, ["access"])).stdout;
+      assert.match(shown, /App \(default\) {2}start sessions · browse files {2}\S/);
+      assert.match(shown, /Terminal {10}off/);
+      assert.match(shown, /Permission {8}ask/);
+      assert.match(shown, /Other sessions {4}hidden/);
+      const policy = JSON.parse(readFileSync(join(home, "weft.config.json"), "utf8")).phoneAccess;
+      assert.deepEqual([policy.terminal, policy.launchPermissionMode, policy.folders[0].name, policy.folders[0].files], [false, "ask", "App", true]);
+      await assert.rejects(weft(home, ["access", "permission", "default"]), /Usage:[\s\S]*weft access permission <ask\|allow-all>/);
+      await assert.rejects(weft(home, ["access", "add", join(home, "missing")]), /not an existing directory/);
+      await assert.rejects(weft(home, ["access", "remove", "Nope"]), /No phone access folder is named or located at Nope/);
+      assert.match((await weft(home, ["access", "default", folder])).stdout, /App is now the default folder/);
+      assert.match((await weft(home, ["access", "remove", "App"])).stdout, /no longer has access to App/);
+      assert.deepEqual(JSON.parse(readFileSync(join(home, "weft.config.json"), "utf8")).phoneAccess.folders, []);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("status reads Connection, shown sessions and one phone line", async () => {
+    const home = mkdtempSync(join(tmpdir(), "weft-cli-status-"));
+    const status = (phone, lease) => writeStationStatusFile({
+      status: "online", transport: { kind: "devtunnel", state: "online", url: "wss://x.devtunnels.ms" },
+      sessions: { visible: 2, hidden: 1 }, phone, lease,
+    }, { baseDir: home });
+    try {
+      status({ connected: true }, { active: true, until: Date.now() + 60_000 });
+      const connected = (await weft(home, ["status"])).stdout;
+      assert.match(connected, /Connection devtunnel · online/);
+      assert.match(connected, /Sessions {3}2 shown · 1 hidden/);
+      assert.match(connected, /Phone {6}connected · active until /);
+      assert.doesNotMatch(connected, /Transport|Lease|on the phone/);
+      status({ connected: false, lastSeenAt: Date.now() - 60_000 }, { active: false });
+      assert.match((await weft(home, ["status"])).stdout, /Phone {6}not connected · last seen [^\n·]+\n/);
+      status({ connected: true }, { active: false });
+      assert.match((await weft(home, ["status"])).stdout, /Phone {6}connected · idle\n/);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  test("pair and restart need a Station that is on", async () => {
+    const home = mkdtempSync(join(tmpdir(), "weft-cli-pair-"));
+    try {
+      await assert.rejects(weft(home, ["pair"]), /Station is not running\. Run `weft on` first/);
+      await assert.rejects(weft(home, ["pair", "--new-device"]), /Usage: weft pair \[--new-phone\]/);
+      await assert.rejects(weft(home, ["restart"]), /Weft Station is off\. Run `weft on`/);
+      await assert.rejects(weft(home, ["on", "--no-autostart"]), /Usage: weft on/);
     } finally {
       rmSync(home, { recursive: true, force: true });
     }

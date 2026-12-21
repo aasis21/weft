@@ -175,7 +175,7 @@ describe('DebugPanel', () => {
             { label: 'Latest channel ID', value: 'chan-xyz' },
             { label: 'Transport', value: 'Supabase' },
           ],
-          note: 'Device ID is stable across weft start restarts.',
+          note: 'Device ID is stable across weft restart.',
         }}
       />,
     );
@@ -189,6 +189,6 @@ describe('DebugPanel', () => {
     expect(screen.getByText('dev-abc')).toBeInTheDocument();
     expect(screen.getByText('chan-xyz')).toBeInTheDocument();
     expect(screen.getByText('Supabase')).toBeInTheDocument();
-    expect(screen.getByText('Device ID is stable across weft start restarts.')).toBeInTheDocument();
+    expect(screen.getByText('Device ID is stable across weft restart.')).toBeInTheDocument();
   });
 });

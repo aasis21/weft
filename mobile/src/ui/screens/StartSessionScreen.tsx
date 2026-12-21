@@ -83,7 +83,7 @@ export function StartSessionScreen({
   const [selectedId, setSelectedId] = useState<string>(initialChannelId ?? '');
   const [selectedFolder, setSelectedFolder] = useState('');
   // Starts from the selected laptop's configured preference; a choice here wins until the device changes.
-  const [mode, setMode] = useState<SpawnMode>('default');
+  const [mode, setMode] = useState<SpawnMode>('ask');
   const modeTouchedRef = useRef(false);
   const modeDeviceRef = useRef<string | null>(null);
   const [message, setMessage] = useState(initialMessage);
@@ -173,7 +173,7 @@ export function StartSessionScreen({
       modeDeviceRef.current = selected?.channelId ?? null;
       modeTouchedRef.current = false;
     }
-    if (!modeTouchedRef.current) setMode(selected?.defaultPermissionMode ?? 'default');
+    if (!modeTouchedRef.current) setMode(selected?.defaultPermissionMode ?? 'ask');
   }, [selected?.channelId, selected?.defaultPermissionMode]);
 
   useEffect(() => {
@@ -667,7 +667,7 @@ export function StartSessionScreen({
                     aria-label={`Permissions: ${mode === 'allow-all' ? 'Allow all' : 'Ask first'}`}
                     onClick={() => {
                       modeTouchedRef.current = true;
-                      setMode(mode === 'allow-all' ? 'default' : 'allow-all');
+                      setMode(mode === 'allow-all' ? 'ask' : 'allow-all');
                     }}
                   >
                     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">

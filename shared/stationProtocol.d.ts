@@ -105,7 +105,8 @@ export interface StationSnapshotFrame extends StationFrameBase<"snapshot"> {
   sessions: SessionSummary[];
   folders: FolderSummary[];
   capabilities: string[];
-  launchPermissionMode: string;
+  /** Approvals for sessions started from the phone. */
+  launchPermissionMode: "ask" | "allow-all";
 }
 export interface StationSessionsFrame extends StationFrameBase<"sessions"> {
   sessions: SessionSummary[];
@@ -179,7 +180,7 @@ export declare function stationSnapshot(body: {
   sessions?: Partial<SessionSummary>[];
   folders?: Partial<FolderSummary>[];
   capabilities?: string[];
-  launchPermissionMode?: string;
+  launchPermissionMode?: "ask" | "allow-all";
 }): StationSnapshotFrame;
 export declare function stationSessions(sessions?: Partial<SessionSummary>[]): StationSessionsFrame;
 export declare function stationStatus(status: StationStatus, opts?: { detail?: string | null; since?: number }): StationStatusFrame;

@@ -95,7 +95,7 @@ test("quickstart and command help distinguish opening the UI from starting workl
   assert.match(quickstart, /Opening the UI does not start a worker or activate sessions/);
   assert.match(quickstart, /foreground/);
   const commands = document.querySelector("#commands").textContent;
-  for (const command of ["weft ui status", "weft ui stop", "weft ui shortcut", "weft help", "weft --help", "weft status", "weft stop"]) {
+  for (const command of ["weft ui status", "weft ui stop", "weft ui shortcut", "weft help", "weft --help", "weft status", "weft off", "weft on", "weft restart", "weft run"]) {
     assert.ok(commands.includes(command), `Missing command guidance: ${command}`);
   }
 });
@@ -103,8 +103,8 @@ test("quickstart and command help distinguish opening the UI from starting workl
 test("handbook includes operating-system setup, recovery, limitations, and all technical guides", () => {
   const content = document.querySelector("main").textContent;
   for (const required of [
-    "Windows", "macOS", "Linux", "Node.js 20", "weft start --new-device",
-    "weft update --check", "weft show-transport", "10 minutes", "previously trusted",
+    "Windows", "macOS", "Linux", "Node.js 20", "weft pair --new-phone",
+    "weft update --check", "weft connection", "10 minutes", "previously trusted",
     "service-role key", "namespace", "private keys", "metadata", "does not currently publish",
   ]) assert.ok(content.includes(required), `Missing essential documentation: ${required}`);
   assert.ok(document.querySelector('a[href="https://useweft.netlify.app"]'));
@@ -122,7 +122,7 @@ test("handbook includes operating-system setup, recovery, limitations, and all t
 
 test("device guidance describes available actions and bounded diagnostics", () => {
   const sessions = document.querySelector("#sessions").textContent;
-  for (const label of ["Start Copilot", "Resume Copilot", "Default", "Allow all",
+  for (const label of ["Start Copilot", "Resume Copilot", "Ask first", "Allow all",
     "Active Copilot sessions", "Inactive Copilot sessions", "Clipboard", "Keep Awake", "Open terminal"]) {
     assert.ok(sessions.includes(label), `Document the current UI label: ${label}`);
   }
@@ -154,7 +154,7 @@ test("documentation runs locally without remote scripts, styles, fonts, or Markd
 test("terminal guidance explains authorization, lifecycle, and private output", () => {
   assert.ok(document.querySelector("#open-terminal"));
   const sessions = document.querySelector("#sessions").textContent;
-  for (const requirement of ["weft start", "same shell", "Take control",
+  for (const requirement of ["weft on", "same shell", "Take control",
     "Close terminal", "enabled by default", "weft.config.json", "not a sandbox", "bounded scrollback"]) {
     assert.ok(sessions.includes(requirement), `Missing terminal guidance: ${requirement}`);
   }

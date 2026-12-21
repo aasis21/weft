@@ -8,7 +8,7 @@ skill="$HOME/.copilot/skills/weft-how-to-use"
 
 # 1. Stop Station through the installed CLI (also ends its worker), when it is still installed.
 if [ -f "$dest/weft.mjs" ] && command -v node >/dev/null 2>&1; then
-  node "$dest/weft.mjs" stop >/dev/null 2>&1 || echo "Station did not stop cleanly; removing its service anyway."
+  node "$dest/weft.mjs" off >/dev/null 2>&1 || echo "Station did not stop cleanly; removing its service anyway."
 fi
 
 # 2. macOS: unload and delete the Station LaunchAgent.

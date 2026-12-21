@@ -6,7 +6,7 @@ Weft supports Supabase Realtime Broadcast and a relay that Station hosts itself 
 Microsoft Dev Tunnel. Both carry encrypted traffic between the paired endpoints.
 The **code** is open source (Apache-2.0); operating a **relay** is a separate concern.
 
-Most users do not need this guide. Install Weft, run `weft start`, and scan the QR to
+Most users do not need this guide. Install Weft, run `weft on`, and scan the QR to
 use the configured hosted relay. Continue here only to operate or select a relay.
 
 ## Control plane and session traffic
@@ -63,10 +63,10 @@ You need a Supabase project with Realtime enabled and quotas appropriate to your
    option; instead, supply your project's creds at install time or write them to disk directly:
    - installer (PowerShell): `... -SupabaseUrl <your-url> -SupabaseKey <your-anon-key>`
    - installer (bash): `WEFT_SUPABASE_URL=<your-url> WEFT_SUPABASE_ANON_KEY=<your-anon-key> ...`
-   - or edit `~/.weft/supabase.json` (`{"url": "...", "anonKey": "..."}`) and run `weft set-transport supabase`
+   - or edit `~/.weft/supabase.json` (`{"url": "...", "anonKey": "..."}`) and run `weft connection supabase`
 
 Use only the client-safe anon/publishable key, never a service-role key: the phone
-receives this configuration in the QR. `weft set-transport` restarts a running Station.
+receives this configuration in the QR. `weft connection` restarts a running Station.
 Then give the paired phone the new address: run `weft pair` (or open Control Center →
 Pairing) and scan the QR with that phone. It keeps its pairing; only the address changes.
 
@@ -82,21 +82,21 @@ in the pairing QR the phone scans), Station has **no env var / `.env`**
 for this either — it is configured via two small files in `~/.weft/`:
 
 - `~/.weft/weft.config.json` — the transport **pointer** (`{"transport": {"kind":
-  "supabase"}}` or `"devtunnel"`), written by `weft set-transport`.
+  "supabase"}}` or `"devtunnel"`), written by `weft connection`.
 - `~/.weft/supabase.json` — the Supabase URL + anon key (`{"url": "...", "anonKey":
   "..."}`), seeded by the installer — with the hosted defaults, or with your own project's
   creds if you pass `-SupabaseUrl`/`-SupabaseKey` (PowerShell) or `WEFT_SUPABASE_URL`/
   `WEFT_SUPABASE_ANON_KEY` (bash). Edit this file directly to repoint at another project.
 
-Keeping them separate means `weft set-transport supabase` never takes keys — it just flips the
+Keeping them separate means `weft connection supabase` never takes keys — it just flips the
 pointer back after you've experimented with devtunnel, and your Supabase creds are still on
 disk from the last install (the installer seeds them regardless of which transport you picked),
 so you never have to re-type them. Both files are read from nowhere else, so
 reinstalling/rebuilding the extension can never silently reset or shadow your chosen
-transport — only `weft set-transport` (or the installer, on first run / when you explicitly
+transport — only `weft connection` (or the installer, on first run / when you explicitly
 pass `-Transport` / `-SupabaseUrl` / `-SupabaseKey`) ever writes them.
 
-> **Dev Tunnel is hosted by Station.** With `weft set-transport devtunnel`, `weft start`
+> **Dev Tunnel is hosted by Station.** With `weft connection devtunnel`, `weft on`
 > checks the `devtunnel` CLI and signs you in when needed (`devtunnel user login`). Station
 > then creates or reuses a persistent tunnel (saved in `~/.weft/devtunnel.json` so the URL
 > survives restarts), allows anonymous connect on it, and runs `devtunnel host` as its own
@@ -106,8 +106,8 @@ pass `-Transport` / `-SupabaseUrl` / `-SupabaseKey`) ever writes them.
 
 ## Option C — use Microsoft Dev Tunnel
 
-Install the `devtunnel` CLI, select `weft set-transport devtunnel`, and run
-`weft start`. Station hosts the tunnel under your Microsoft (or, with
+Install the `devtunnel` CLI, select `weft connection devtunnel`, and run
+`weft on`. Station hosts the tunnel under your Microsoft (or, with
 `weft signin --github`, GitHub) account; no cloud project is needed. `weft status` shows the
 public URL and state. When Station reports `auth-required`, run `weft signin`. If the tunnel
 had to be recreated (`needs-new-qr`), run `weft pair` (or open Control Center → Pairing) and scan the QR with the paired phone; it keeps its pairing and reconnects on the new address. See the

@@ -3,8 +3,8 @@
 # extension/bin and resolves its deps from the workspace node_modules, so it runs in-place here
 # rather than from the shipped ~/.copilot/extensions/weft bundle.
 #
-#   .\weft.ps1 start                                  # start the ephemeral listener (prints QR)
-#   .\weft.ps1 add-project <name> <path> [--default]  # register a spawnable project
-#   .\weft.ps1 list-projects
+#   .\weft.ps1 run                   # run Station in this terminal (debugging)
+#   .\weft.ps1 access add <path>     # share a folder with the phone
+#   .\weft.ps1 help                  # every command
 node "$PSScriptRoot\extension\bin\weft.mjs" @args
 exit $LASTEXITCODE

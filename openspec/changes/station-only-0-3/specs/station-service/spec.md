@@ -2,28 +2,24 @@
 
 ### Requirement: One Station process per user and Weft home
 Station SHALL be the only Weft background process on the laptop and the only process that
-connects to the relay. `weft start` SHALL install it as a per-user service and start it.
+connects to the relay. `weft on` SHALL install it as a per-user service and start it.
 
 #### Scenario: Windows start
-- **WHEN** the user runs `weft start` on Windows
+- **WHEN** the user runs `weft on` on Windows
 - **THEN** one Task Scheduler task `Weft-station-<hash>` is registered with a sign-in trigger and started
 - **AND** a 0.2 relay task `Weft-relay-<hash>` and its processes are removed
 
-#### Scenario: No autostart
-- **WHEN** the user runs `weft start --no-autostart`
-- **THEN** the task is registered and started without a sign-in trigger
-
 #### Scenario: Sign-in or reboot
-- **WHEN** the user signs in to Windows after `weft start`
+- **WHEN** the user signs in to Windows after `weft on`
 - **THEN** Station starts without any user action
 
 #### Scenario: Explicit stop
-- **WHEN** the user runs `weft stop`
-- **THEN** Station stops and stays stopped, also across sign-in, until the next `weft start`
+- **WHEN** the user runs `weft off`
+- **THEN** Station stops and stays off, also across sign-in, until the next `weft on`
 
 #### Scenario: macOS
-- **WHEN** the user runs `weft start` on macOS
-- **THEN** a LaunchAgent `dev.weft.station` runs Station at load unless `--no-autostart` was given
+- **WHEN** the user runs `weft on` on macOS
+- **THEN** a LaunchAgent `dev.weft.station` runs Station at load
 
 ### Requirement: Station restarts after crashes and hangs
 The supervisor SHALL restart Station after any exit except a requested stop, with jittered

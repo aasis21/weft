@@ -26,6 +26,6 @@ specs.
 ## Risks
 
 - A trusted phone gets no QR from `weft pair` or Control Center while still trusted, so
-  `needs-new-qr` and transport changes require **Replace paired phone** / `--new-device`.
+  `needs-new-qr` and transport changes require **Replace paired phone** / `weft pair --new-phone`.
 - Any process running as the user can read the pipe secret.
 - macOS autostart is best effort; Linux has none.

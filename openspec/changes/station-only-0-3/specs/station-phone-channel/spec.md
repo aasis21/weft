@@ -33,11 +33,11 @@ pairing, QR or takeover.
 
 #### Scenario: Pair once
 - **WHEN** no phone is trusted
-- **THEN** `weft start`, `weft pair` and Control Center show Station's QR
+- **THEN** `weft on`, `weft pair` and Control Center show Station's QR
 - **AND** after a phone pairs, it reconnects later without a new scan
 
 #### Scenario: Replace the phone
-- **WHEN** the user runs `weft start --new-device` or chooses Replace paired phone
+- **WHEN** the user runs `weft pair --new-phone` or chooses Replace paired phone
 - **THEN** Station gets a new identity, the old phone can no longer connect, and a new QR is shown
 
 #### Scenario: Reconnect

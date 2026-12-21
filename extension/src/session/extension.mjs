@@ -5,9 +5,8 @@
 // the phone sees it (phone access policy). The phone relay (phoneRelay.mjs) is bound only while
 // the phone is connected and this session is visible.
 //
-//   /weft            show this session on the phone (same as /weft show)
-//   /weft show|hide  pin or hide this session in the phone access policy
-//   /weft status     Station and phone connection as seen from this session
+//   /weft, /weft status  Station and phone connection as seen from this session
+//   /weft show|hide      pin or hide this session in the phone access policy
 import { attachRelay } from "./phoneRelay.mjs";
 import { connectSessionToStation } from "./stationClient.mjs";
 import { createWorkspaceView } from "./workspaceView.mjs";
@@ -81,7 +80,7 @@ function sessionDiagnostics(baseDir) {
 
 function describeState(state) {
   if (!state.stationConnected) {
-    return "Weft Station is not running on this laptop. Start it with `weft start` or from Weft Control Center; this session connects automatically.";
+    return "Weft Station is not running on this laptop. Turn it on with `weft on` or from Weft Control Center; this session connects automatically.";
   }
   const phone = state.phoneConnected ? "Your phone is connected." : "Your phone is not connected right now.";
   const visibility = state.visible
@@ -128,12 +127,12 @@ export async function startWeftSession({
   }
 
   async function handleWeftCommand(context = {}) {
-    const action = String(context.args ?? "").trim().toLowerCase() || "show";
+    const action = String(context.args ?? "").trim().toLowerCase() || "status";
     if (action === "status") return describeState(station?.state() ?? { stationConnected: false });
-    if (action !== "show" && action !== "hide") return "Usage: /weft [show|hide|status]";
+    if (action !== "show" && action !== "hide") return "Usage: /weft [status|show|hide]";
     const visible = action === "show";
     if (!station?.setVisible(visible)) {
-      return "Weft Station is not running, so the phone access setting was not changed. Start it with `weft start`, then run this again.";
+      return "Weft Station is not running, so the phone access setting was not changed. Turn it on with `weft on`, then run this again.";
     }
     return visible
       ? "This session is now shown on your paired phone (pinned in phone access)."
@@ -164,7 +163,7 @@ export async function startWeftSession({
     },
     commands: [{
       name: "weft",
-      description: "Show this session on your phone. Usage: /weft [show|hide|status].",
+      description: "Weft status, or show or hide this session on your phone. Usage: /weft [status|show|hide].",
       handler: async (context) => {
         try {
           return await handleWeftCommand(context);

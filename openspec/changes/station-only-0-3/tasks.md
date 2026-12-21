@@ -6,12 +6,12 @@
 
 ## 2. Station lifecycle
 
-- [x] 2.1 One task `Weft-station-<hash>` with a sign-in trigger and `--no-autostart`
-- [x] 2.2 Supervisor restart with jittered backoff; stop marker for `weft stop`
+- [x] 2.1 One task `Weft-station-<hash>` with a sign-in trigger (`weft on`)
+- [x] 2.2 Supervisor restart with jittered backoff; stop marker for `weft off`
 - [x] 2.3 Event-loop watchdog and wake/network-change detector
 - [x] 2.4 Remove the 0.2 relay task and processes on start and stop
 - [x] 2.5 macOS LaunchAgent (best effort); Linux detached supervisor
-- [x] 2.6 `station-status.json` for `weft status`, `weft start`, `weft update`, Control Center
+- [x] 2.6 `station-status.json` for `weft status`, `weft on`, `weft update`, Control Center
 
 ## 3. Transport
 

@@ -132,7 +132,7 @@ export async function readDevTunnelLoginState(bin, { run = runDevTunnel } = {}) 
   return !text || SIGNED_OUT_PATTERN.test(text) ? "signed-out" : "signed-in";
 }
 
-/** Interactive Dev Tunnels sign-in for `weft signin` and a first `weft start`. */
+/** Interactive Dev Tunnels sign-in for `weft signin` and a first `weft on`. */
 export async function signInToDevTunnels(bin, {
   github = false, deviceCode = false, spawnLogin = spawn, run = runDevTunnel,
 } = {}) {

@@ -40,7 +40,7 @@ export function renderControlCenterPage() {
           <article class="card service"><div class="card-heading"><h3>Station</h3><span id="station-badge" class="badge">Unknown</span></div><p>The one background service your phone talks to. Starts at sign-in and restarts itself.</p>
             <dl class="service-details"><div><dt>Status</dt><dd id="station-status">Not reported</dd></div><div><dt>Version</dt><dd id="station-version">Not reported</dd></div><div><dt>Running since</dt><dd id="station-since">Not reported</dd></div><div><dt>Starts at sign-in</dt><dd id="station-autostart">Unknown</dd></div><div><dt>Recent restarts</dt><dd id="station-restarts">None</dd></div></dl>
             <p id="station-problem" class="inline-error" hidden></p></article>
-          <article class="card service"><div class="card-heading"><h3>Connection</h3><span id="connection-badge" class="badge">Unknown</span></div><p id="connection-kind">Choose a transport in Settings.</p>
+          <article class="card service"><div class="card-heading"><h3>Connection</h3><span id="connection-badge" class="badge">Unknown</span></div><p id="connection-kind">Choose a connection in Settings.</p>
             <dl class="service-details"><div><dt>Address</dt><dd id="connection-endpoint">Not reported</dd></div><div><dt>Dev Tunnels sign-in</dt><dd id="connection-auth">Not applicable</dd></div></dl>
             <p id="connection-hint" class="hint"></p><div class="actions"><button id="auth-refresh" class="button compact" type="button">Check sign-in</button><button class="button compact" type="button" data-go="settings">Connection settings</button></div></article>
           <article class="card service"><div class="card-heading"><h3>Phone</h3><span id="phone-badge" class="badge">Unknown</span></div>
@@ -55,7 +55,7 @@ export function renderControlCenterPage() {
 
       <section id="panel-sessions" class="panel" hidden aria-labelledby="page-title">
         <div class="notice subtle"><strong>Every Copilot session on this laptop connects to Station.</strong><p>The phone sees a session when its folder is shared under Phone access, or when you show it here or with /weft show. Hiding never stops Copilot.</p></div>
-        <form id="session-start-form" class="card launch-card"><div><h2>Start a Copilot session</h2><p class="muted small">Opens Copilot in a new terminal in a folder that may start sessions.</p></div><div class="launch-fields"><div><label for="session-folder">Folder</label><select id="session-folder" required></select></div><div><label for="session-name">Session name <span class="muted">(optional)</span></label><input id="session-name" maxlength="200" autocomplete="off"></div><div><label for="session-mode">Approvals</label><select id="session-mode"><option value="default">Ask as usual</option><option value="allow-all">Allow all</option></select></div><button id="session-start" type="submit" class="button primary">Start session</button></div></form>
+        <form id="session-start-form" class="card launch-card"><div><h2>Start a Copilot session</h2><p class="muted small">Opens Copilot in a new terminal in a folder that may start sessions.</p></div><div class="launch-fields"><div><label for="session-folder">Folder</label><select id="session-folder" required></select></div><div><label for="session-name">Session name <span class="muted">(optional)</span></label><input id="session-name" maxlength="200" autocomplete="off"></div><div><label for="session-mode">Approvals</label><select id="session-mode"><option value="ask">Ask as usual</option><option value="allow-all">Allow all</option></select></div><button id="session-start" type="submit" class="button primary">Start session</button></div></form>
         <div class="list-toolbar"><label class="search-field"><span class="sr-only">Search sessions</span><input id="session-search" type="search" placeholder="Search title, folder or session ID"></label><button id="sessions-reload-all" class="button" type="button">Reload Weft in open sessions</button></div>
         <div id="sessions-list" class="session-list" aria-live="polite"></div>
       </section>
@@ -67,7 +67,7 @@ export function renderControlCenterPage() {
             <div class="settings-inputs"><div id="access-folders" class="access-folders"></div><p id="access-folders-empty" class="hint">No folders yet. Sessions stay hidden from the phone until you add one.</p>
               <div class="access-add"><label for="access-new-path">Add a folder</label><input id="access-new-path" maxlength="2048" autocomplete="off" spellcheck="false" placeholder="Absolute folder path"><button id="access-add" class="button compact" type="button">Add folder</button></div></div></div>
           <div class="card settings-card"><div class="settings-intro"><h2>Phone controls</h2><p>Remote terminal and how phone-started sessions handle tool approvals.</p></div>
-            <div class="settings-inputs"><label class="check"><input id="access-terminal" type="checkbox">Allow the phone to open a terminal on this laptop</label><label for="access-launch-mode">Approvals for sessions started from the phone</label><select id="access-launch-mode"><option value="allow-all">Allow all (uses your Copilot settings)</option><option value="default">Ask as usual</option></select>
+            <div class="settings-inputs"><label class="check"><input id="access-terminal" type="checkbox">Allow the phone to open a terminal on this laptop</label><label for="access-launch-mode">Approvals for sessions started from the phone</label><select id="access-launch-mode"><option value="allow-all">Allow all (uses your Copilot settings)</option><option value="ask">Ask as usual</option></select>
               <label for="access-exclude">Never share these files</label><textarea id="access-exclude" rows="3" spellcheck="false" placeholder="One pattern per line, e.g. **/secrets/**"></textarea><p class="field-help">Patterns are relative to each shared folder: /, * and ? and whole-segment **.</p></div></div>
           <div class="card settings-card"><div class="settings-intro"><h2>Individual sessions</h2><p>Shown sessions appear even outside your folders; hidden ones never appear. Sessions change these with /weft show and /weft hide.</p></div>
             <div class="settings-inputs"><h3>Shown</h3><ul id="access-pinned" class="id-list"></ul><h3>Hidden</h3><ul id="access-hidden" class="id-list"></ul></div></div>
@@ -84,7 +84,7 @@ export function renderControlCenterPage() {
 
       <section id="panel-settings" class="panel" hidden aria-labelledby="page-title">
         <form id="settings-form">
-          <div class="card settings-card"><div class="settings-intro"><h2>Identity &amp; transport</h2><p>How this computer appears, and how its encrypted connection travels.</p></div><div class="settings-inputs"><label for="device-name">Device name</label><input id="device-name" required maxlength="60" autocomplete="off"><label for="transport">Transport</label><select id="transport"><option value="clear">Not configured</option><option value="devtunnel">Microsoft Dev Tunnel</option><option value="supabase">Supabase Realtime</option></select><p class="field-help">Changing transport needs a Station restart and may need a new QR.</p></div></div>
+          <div class="card settings-card"><div class="settings-intro"><h2>Identity &amp; connection</h2><p>How this computer appears, and how its encrypted connection travels.</p></div><div class="settings-inputs"><label for="device-name">Device name</label><input id="device-name" required maxlength="60" autocomplete="off"><label for="transport">Connection</label><select id="transport"><option value="clear">Not configured</option><option value="devtunnel">Microsoft Dev Tunnel</option><option value="supabase">Supabase Realtime</option></select><p class="field-help">Changing the connection needs a Station restart and may need a new QR.</p></div></div>
           <div class="card settings-card"><div class="settings-intro"><h2>Local diagnostics</h2><p>Sanitized events only; never chat, tool content or credentials.</p></div><div class="settings-inputs"><label class="check"><input id="logging-enabled" type="checkbox">Keep local Weft diagnostic logs</label></div></div>
           <div class="save-bar"><span id="settings-note" class="muted small">Loading saved settings…</span><div class="actions"><button id="settings-reset" class="button" type="button">Discard edits</button><button id="settings-save" class="button primary" type="submit">Save settings</button></div></div>
         </form>
@@ -132,7 +132,7 @@ function controlCenterClient() {
     ["sessions", "Sessions", "Copilot sessions connected to Station right now."],
     ["access", "Phone access", "Folders, sessions and controls your phone may use."],
     ["pairing", "Pairing", "Pair your phone with this laptop."],
-    ["settings", "Settings", "Device name, transport and diagnostics."],
+    ["settings", "Settings", "Device name, connection and diagnostics."],
     ["diagnostics", "Diagnostics", "Version, traffic and local events."],
   ];
   const STATUS_TEXT = {
@@ -288,14 +288,14 @@ function controlCenterClient() {
 
     const connection = state.connection;
     setBadge($("connection-badge"), status?.[0] ?? (connection.kind ? "Configured" : "Not configured"), status?.[1] ?? (connection.kind ? "" : "warning"));
-    $("connection-kind").textContent = connection.kind === "devtunnel" ? "Microsoft Dev Tunnel" : connection.kind === "supabase" ? "Supabase Realtime" : "Choose a transport in Settings.";
+    $("connection-kind").textContent = connection.kind === "devtunnel" ? "Microsoft Dev Tunnel" : connection.kind === "supabase" ? "Supabase Realtime" : "Choose a connection in Settings.";
     $("connection-endpoint").textContent = connection.endpoint ?? "Not reported";
     const auth = connection.auth;
     $("connection-auth").textContent = !auth ? "Not applicable" : auth.state === "signed-in" ? `Signed in${auth.account ? ` as ${auth.account}` : ""}` : auth.state === "checking" ? "Checking…" : auth.state === "signed-out" ? "Signed out — run weft signin" : "Unknown";
     $("auth-refresh").hidden = connection.kind !== "devtunnel";
     $("connection-hint").textContent = station.status === "auth-required" ? "Run weft signin in a terminal, then Station recovers by itself."
       : station.status === "needs-new-qr" ? "The tunnel was replaced. Open Pairing and scan its QR with your paired phone; it keeps its pairing."
-        : connection.restartNeeded ? "Restart Station to use the configured transport." : "Station checks and repairs the connection by itself.";
+        : connection.restartNeeded ? "Restart Station to use the configured connection." : "Station checks and repairs the connection by itself.";
 
     const phone = station.phone;
     setBadge($("phone-badge"), phone?.connected ? "Connected" : station.paired ? "Paired" : "Not paired", phone?.connected ? "good" : station.paired ? "" : "warning");
@@ -375,7 +375,7 @@ function controlCenterClient() {
     event.preventDefault();
     const mode = $("session-mode").value;
     const name = $("session-name").value.trim();
-    await run("Starting Copilot", "session.start", { projectName: $("session-folder").value, mode, ...(name ? { name } : {}) },
+    await run("Starting Copilot", "session.start", { folderName: $("session-folder").value, mode, ...(name ? { name } : {}) },
       { confirm: { title: "Start with Allow all?", effects: ["Copilot runs tools without asking."] } });
   });
   $("sessions-reload-all").addEventListener("click", async () => {
@@ -545,7 +545,7 @@ function controlCenterClient() {
       expectedRevision: state.settingsRevision,
     };
     const result = await run("Saving settings", "settings.save", payload, {
-      confirm: { title: "Change the transport?", effects: ["Restart Station to apply it.", "Then scan the Pairing QR with your paired phone so it uses the new address."] },
+      confirm: { title: "Change the connection?", effects: ["Restart Station to apply it.", "Then scan the Pairing QR with your paired phone so it uses the new address."] },
     });
     if (result) settingsDirty = false;
   });

@@ -7,7 +7,7 @@
 // settings (transportConfig.mjs) and the phone access policy (station/policy.mjs).
 import { open, mkdir, readFile, unlink } from "node:fs/promises";
 import { existsSync, statSync } from "node:fs";
-import { join, resolve, isAbsolute } from "node:path";
+import { basename, join, resolve, isAbsolute } from "node:path";
 import { hostname } from "node:os";
 import { randomUUID, createHash } from "node:crypto";
 import QRCode from "qrcode";
@@ -23,7 +23,7 @@ import {
 import { readStationStatusFile } from "./station/statusFile.mjs";
 import { requestStationControl } from "./station/pipe.mjs";
 import { launchCopilotSession, createLaunchToken } from "./station/launcher.mjs";
-import { loadPhoneAccess, savePhoneAccess, setSessionVisibility, folderSummaries, PolicyError } from "./station/policy.mjs";
+import { loadPhoneAccess, savePhoneAccess, setSessionVisibility, folderSummaries, pathKey, PolicyError } from "./station/policy.mjs";
 import { readDevTunnelAuthentication } from "./devtunnel.mjs";
 import { isPidAlive, weftHome } from "./weftHome.mjs";
 import { resolveVersion } from "./version.mjs";
@@ -41,19 +41,19 @@ const actions = {
   "station.start": ["reason"],
   "station.stop": ["confirmed"],
   "station.restart": ["confirmed"],
-  "project.add": ["name", "path", "makeDefault"],
-  "project.remove": ["name", "confirmed"],
-  "project.default": ["name"],
+  "access.folder.add": ["path", "name", "makeDefault", "start", "files", "confirmed"],
+  "access.folder.remove": ["folder", "confirmed"],
+  "access.folder.default": ["folder"],
   "access.save": ["phoneAccess", "confirmed", "expectedRevision"],
   "settings.save": ["deviceName", "loggingEnabled", "transport", "confirmed", "expectedRevision"],
   "pairing.replace": ["confirmed"],
-  "pairing.rotate": ["confirmed"],
   "session.show": ["sessionId"],
   "session.hide": ["sessionId"],
-  "session.start": ["projectName", "name", "mode", "confirmed"],
+  "session.start": ["folderName", "name", "mode", "confirmed"],
   "sessions.reloadAll": ["confirmed", "source", "installedVersion"],
 };
-const CONFIRMED_ACTIONS = ["station.stop", "station.restart", "project.remove", "pairing.replace", "pairing.rotate", "sessions.reloadAll"];
+const CONFIRMED_ACTIONS = ["station.stop", "station.restart", "access.folder.remove", "pairing.replace", "sessions.reloadAll"];
+const OPTIONAL_NAME_ACTIONS = ["session.start", "access.folder.add"];
 
 export function validateManagementAction(action, payload) {
   if (!Object.hasOwn(actions, action)) throw new ManagementError("invalid-action", "This management action is not supported.");
@@ -61,22 +61,24 @@ export function validateManagementAction(action, payload) {
       Object.keys(payload).some((key) => !actions[action].includes(key))) {
     throw new ManagementError("invalid-input", "Invalid management request fields.");
   }
-  for (const key of ["name", "path", "projectName", "sessionId"]) {
-    if (action === "session.start" && key === "name" && payload.name === undefined) continue;
+  for (const key of ["name", "path", "folder", "folderName", "sessionId"]) {
+    if (OPTIONAL_NAME_ACTIONS.includes(action) && key === "name" && payload.name === undefined) continue;
     if (actions[action].includes(key) && (typeof payload[key] !== "string" ||
-        !payload[key].trim() || payload[key].length > (key === "path" ? 2048 : 256) || /[\0\r\n]/.test(payload[key]))) {
+        !payload[key].trim() || payload[key].length > (key === "path" || key === "folder" ? 2048 : 256) || /[\0\r\n]/.test(payload[key]))) {
       throw new ManagementError("invalid-input", `A valid ${key} is required.`);
     }
   }
-  if (action === "project.add" && !isAbsolute(payload.path)) throw new ManagementError("invalid-input", "Use an absolute folder path.");
-  if (payload.makeDefault !== undefined && typeof payload.makeDefault !== "boolean") throw new ManagementError("invalid-input", "Invalid default selection.");
+  if (action === "access.folder.add" && !isAbsolute(payload.path)) throw new ManagementError("invalid-input", "Use an absolute folder path.");
+  for (const key of ["makeDefault", "start", "files"]) {
+    if (payload[key] !== undefined && typeof payload[key] !== "boolean") throw new ManagementError("invalid-input", `Invalid ${key} selection.`);
+  }
   if (payload.confirmed !== undefined && typeof payload.confirmed !== "boolean") throw new ManagementError("invalid-input", "Invalid confirmation.");
   if (payload.reason !== undefined && !["start", "update", "control-center"].includes(payload.reason)) throw new ManagementError("invalid-input", "Invalid start reason.");
   if (payload.source !== undefined && payload.source !== "update") throw new ManagementError("invalid-input", "Invalid reload source.");
   if (payload.installedVersion !== undefined && (typeof payload.installedVersion !== "string" || !/^\d+\.\d+\.\d+[\w.+-]{0,40}$/.test(payload.installedVersion))) {
     throw new ManagementError("invalid-input", "Invalid installed version.");
   }
-  if (payload.mode !== undefined && !["default", "allow-all"].includes(payload.mode)) throw new ManagementError("invalid-input", "Invalid session permission mode.");
+  if (payload.mode !== undefined && !["ask", "allow-all"].includes(payload.mode)) throw new ManagementError("invalid-input", "Invalid session permission mode.");
   if (action === "access.save" && (!payload.phoneAccess || typeof payload.phoneAccess !== "object" || Array.isArray(payload.phoneAccess))) {
     throw new ManagementError("invalid-input", "Phone access settings are required.");
   }
@@ -160,8 +162,7 @@ export function createManagement({
     loggingEnabled: isDiagnosticLoggingEnabled(options),
   });
   const phoneAccess = () => loadPhoneAccess(options);
-  const projects = () => folderSummaries(phoneAccess()).filter((folder) => folder.start)
-    .map((folder) => ({ name: folder.name, path: folder.path, ...(folder.isDefault ? { default: true } : {}) }));
+  const startFolders = () => folderSummaries(phoneAccess()).filter((folder) => folder.start);
 
   /** Station's status file, only when the process that wrote it still runs. */
   function liveStatus() {
@@ -259,7 +260,7 @@ export function createManagement({
       auth: kind === "devtunnel" ? cachedAuth() : null,
       restartNeeded: Boolean(station.transport?.kind && kind && station.transport.kind !== kind),
     };
-    if (connection.restartNeeded) warnings.push("Station runs a different transport than the one configured. Restart Station to apply it.");
+    if (connection.restartNeeded) warnings.push("Station runs a different connection than the one configured. Restart Station to apply it.");
     if (access && !access.folders.length) warnings.push("No folders are shared with the phone yet. Add one under Phone access.");
     const live = liveStatus();
     return {
@@ -280,6 +281,39 @@ export function createManagement({
     };
   }
 
+  /** Index of the folder named `nameOrPath`, else of the folder at that path. */
+  function findFolder(folders, nameOrPath) {
+    const wanted = nameOrPath.trim();
+    const named = folders.flatMap((folder, index) => (folder.name === wanted ? [index] : []));
+    if (named.length > 1) throw new ManagementError("ambiguous-folder", `Several folders are named ${wanted}. Use the folder path instead.`);
+    if (named.length === 1) return named[0];
+    const index = folders.findIndex((folder) => pathKey(folder.path) === pathKey(resolve(wanted)));
+    if (index < 0) throw new ManagementError("unknown-folder", `No phone access folder is named or located at ${wanted}. Run \`weft access\` to list them.`);
+    return index;
+  }
+
+  function addFolder({ path: rawPath, name: rawName, makeDefault = false, start = true, files = true, confirmed }, { trustedCli }) {
+    const path = resolve(rawPath);
+    if (!existsSync(path) || !statSync(path).isDirectory()) throw new ManagementError("invalid-input", `Folder is not an existing directory: ${path}`);
+    const name = rawName?.trim() || basename(path) || path;
+    const current = phoneAccess().folders;
+    const existing = current.find((folder) => pathKey(folder.path) === pathKey(path));
+    const clash = current.find((folder) => folder !== existing && folder.name === name);
+    if (clash) throw new ManagementError("invalid-input", `Another folder is already named ${name} (${clash.path}). Choose a different name with --name.`);
+    if (files && !existing?.files && !trustedCli && confirmed !== true) {
+      throw new ManagementError("confirmation-required", "Confirm sharing this folder's files with the phone.");
+    }
+    editFolders((folders) => {
+      const index = folders.findIndex((folder) => pathKey(folder.path) === pathKey(path));
+      const folder = { ...(index >= 0 ? folders[index] : {}), path, name, start, files };
+      if (index >= 0) folders.splice(index, 1, folder);
+      else folders.push(folder);
+      if (makeDefault) for (const item of folders) item.default = item === folder;
+      return folders;
+    });
+    return folderSummaries(phoneAccess()).find((folder) => pathKey(folder.path) === pathKey(path));
+  }
+
   function editFolders(edit) {
     const current = phoneAccess();
     const next = edit(current.folders.map((folder) => ({ ...folder })));
@@ -298,38 +332,17 @@ export function createManagement({
     log("management.requested", { pid: process.pid });
     const report = (stage, label) => onProgress?.({ stage, label, progressAt: Date.now() });
     return withManagementLock(baseDir, async () => {
-      if (action.startsWith("project.")) {
-        if (action === "project.add") {
-          const path = resolve(payload.path);
-          if (!existsSync(path) || !statSync(path).isDirectory()) throw new ManagementError("invalid-input", `Project path is not an existing directory: ${path}`);
-          editFolders((folders) => {
-            const index = folders.findIndex((folder) => folder.path.toLowerCase() === path.toLowerCase() || folder.name === payload.name.trim());
-            const folder = { ...(index >= 0 ? folders[index] : { files: false }), path, name: payload.name.trim(), start: true };
-            if (index >= 0) folders.splice(index, 1, folder);
-            else folders.push(folder);
-            if (payload.makeDefault) for (const item of folders) item.default = item === folder;
-            return folders;
-          });
-          return projects().find((project) => project.path.toLowerCase() === path.toLowerCase());
-        }
-        const named = (folders) => {
-          const index = folders.findIndex((folder) => folder.name === payload.name.trim());
-          if (index < 0) throw new ManagementError("unknown-project", `Unknown project: ${payload.name}`);
-          return index;
-        };
-        if (action === "project.remove") {
-          editFolders((folders) => {
-            folders.splice(named(folders), 1);
-            return folders;
-          });
-          return { name: payload.name };
-        }
+      if (action === "access.folder.add") return addFolder(payload, { trustedCli });
+      if (action === "access.folder.remove" || action === "access.folder.default") {
+        let chosen;
         editFolders((folders) => {
-          const index = named(folders);
-          folders.forEach((folder, i) => { folder.default = i === index; });
+          const index = findFolder(folders, payload.folder);
+          chosen = folders[index];
+          if (action === "access.folder.remove") folders.splice(index, 1);
+          else folders.forEach((folder, i) => { folder.default = i === index; });
           return folders;
         });
-        return projects().find((project) => project.name === payload.name.trim());
+        return { name: chosen.name, path: chosen.path };
       }
       if (action === "access.save") {
         const old = phoneAccess();
@@ -366,17 +379,17 @@ export function createManagement({
         } catch (error) {
           throw new ManagementError("invalid-settings", error.message);
         }
-        return { settings: settings(), message: "Settings saved. Restart Station to apply a transport change." };
+        return { settings: settings(), message: "Settings saved. Restart Station to apply a connection change." };
       }
       if (action === "session.show" || action === "session.hide") {
         setSessionVisibility(payload.sessionId, action === "session.show", options);
         return { message: action === "session.show" ? "This session is now shown on your phone." : "This session is now hidden from your phone." };
       }
       if (action === "session.start") {
-        const project = projects().find((item) => item.name === payload.projectName);
-        if (!project) throw new ManagementError("unknown-project", "Choose a folder that may start sessions.");
+        const folder = startFolders().find((item) => item.name === payload.folderName);
+        if (!folder) throw new ManagementError("unknown-folder", "Choose a folder that may start sessions.");
         const result = await launchSession({
-          cwd: project.path, name: payload.name ?? null, mode: payload.mode ?? "default", launchToken: createLaunchToken(),
+          cwd: folder.path, name: payload.name ?? null, mode: payload.mode ?? "ask", launchToken: createLaunchToken(),
         });
         if (!result.ok) throw new ManagementError("launch-failed", result.error ?? "Copilot could not be started.");
         return { message: "Copilot is starting in a new terminal. It appears under Sessions once it connects to Station." };
@@ -391,10 +404,6 @@ export function createManagement({
           result.current && `${sessions(result.current)} already run the installed version`,
         ].filter(Boolean);
         return { ...result, message: parts.length ? `${parts.join("; ")}.` : "No open Copilot sessions use Weft." };
-      }
-      if (action === "pairing.rotate") {
-        await rotatePersistedIdentity(options);
-        return { message: "Pairing identity rotated. Restart Station and scan the new QR." };
       }
       if (action === "pairing.replace") {
         report("stopping-station", "Stopping Station…");
@@ -413,7 +422,7 @@ export function createManagement({
         await lifecycle.stop(options);
       }
       report("starting-station", "Starting Station…");
-      if (!loadTransportConfig(options)) throw new ManagementError("transport-required", "Choose a transport in Settings before starting Station.");
+      if (!loadTransportConfig(options)) throw new ManagementError("transport-required", "Choose a connection in Settings before starting Station.");
       return lifecycle.start(options);
     }).then((result) => {
       log("management.completed", { elapsedMs: Date.now() - started });
@@ -429,7 +438,7 @@ export function createManagement({
     execute,
     settings,
     phoneAccess,
-    projects,
+    startFolders,
     diagnostics: () => ({ enabled: isDiagnosticLoggingEnabled(options), entries: readStationDiagnostics(options) }),
     async traffic() {
       let result = null;

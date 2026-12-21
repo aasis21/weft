@@ -327,7 +327,8 @@ export interface PairAckMsg {
 }
 
 /** Permission mode the phone requests for a new or resumed session. */
-export type SpawnMode = "default" | "allow-all";
+/** Approvals for a session started from the phone: "ask" before tools run, or "allow-all". */
+export type SpawnMode = "ask" | "allow-all";
 export type SessionListSort = 'activity' | 'created';
 /** One recent resumable CLI session the phone can offer in its "Resume a session" list. */
 export interface StoredSession {

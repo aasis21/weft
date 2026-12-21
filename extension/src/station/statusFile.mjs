@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // ~/.weft/station-status.json: the running Station's latest status, written by Station on every
-// status, session or lease change and read by `weft status`, `weft start`, `weft update` and
+// status, session or lease change and read by `weft status`, `weft on`, `weft update` and
 // Control Center. It holds no secrets: no keys, tokens or pairing material.
 import { clearRegistry, readRegistry, writeRegistryAtomic } from "../weftHome.mjs";
 import { resolveVersion } from "../version.mjs";

@@ -644,7 +644,7 @@ describe("createStationNetwork", () => {
 
   test("requires a channel and a configured transport", async () => withHome(async (baseDir) => {
     assert.throws(() => createStationNetwork({ configuredTransport: { kind: "local" } }), /channelId is required/);
-    assert.throws(() => resolveConfiguredTransport({ baseDir }), /no transport configured/);
+    assert.throws(() => resolveConfiguredTransport({ baseDir }), /no connection configured/);
     saveTransportConfig({ kind: "devtunnel" }, { baseDir });
     assert.deepEqual(resolveConfiguredTransport({ baseDir }), { kind: "devtunnel" });
     saveTransportConfig({ kind: "supabase" }, { baseDir });

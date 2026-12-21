@@ -51,7 +51,7 @@ inherit it.
 - **Key agreement:** ECDH on **P-256** (universal Web Crypto support in Node 20 and
   browsers/WebViews). Station persists one pairing identity (`~/.weft/pairing-identity.json`,
   user-only) and the one trusted phone public key, so the paired phone reconnects without a
-  new scan; `weft start --new-device` replaces both.
+  new scan; `weft pair --new-phone` replaces both.
 - **Key derivation:** ECDH shared secret → **HKDF-SHA256** (salt `"weft-v1"`, info
   `"weft-session-key"` plus the fresh phone nonce and laptop challenge) → a 256-bit AES key.
   Reconnecting peers therefore derive a new session key even when they reuse persistent
@@ -96,7 +96,7 @@ channel identifiers, timing, and traffic sizes) remain visible.
 | **Forged local session or tool** | every pipe connection must present the user-only Station secret in its first frame; the pipe is local only | any process running as the same user can read the secret |
 | **Phone reaches beyond what you share** | the phone access policy is enforced on the laptop: hidden sessions and unshared folders are never sent, and Start, Resume, file and terminal requests outside it are refused with `denied` | a shown session's own folder is browsable unless excluded |
 | Approval prompt hangs the agent | prompt remains pending until the user responds or the relay/session stops | an unattended prompt can block the session indefinitely |
-| Lost/stolen phone | run `weft start --new-device` to replace the trusted phone key | the paired phone can reconnect until its key is replaced |
+| Lost/stolen phone | run `weft pair --new-phone` to replace the trusted phone key | the paired phone can reconnect until its key is replaced |
 | Clipboard exposes copied secrets | clipboard reads and writes require explicit user action, accept bounded plain text only, stay inside the encrypted channel, and are excluded from persistence and diagnostic logs | a trusted paired phone can read text currently placed on the laptop clipboard when the user explicitly requests it |
 | Keep Awake remains active unexpectedly | one station-owned lease is duration-capped, visibly expiring, explicitly stoppable, and cleared on expiry or Station shutdown without changing persistent OS power settings; the macOS inhibitor also has a native timeout and watches the Station PID | the laptop intentionally remains awake until the active lease ends |
 
@@ -111,10 +111,8 @@ to claim it first.
 Treat the QR like a glance-only password: don't screenshot or share it. An unclaimed QR
 expires after 10 minutes, and Station replaces it while no phone is paired. Once a phone
 has claimed it, Station shows no QR until you replace the phone. If the QR or the paired
-phone may have been exposed, run `weft start --new-device` (or **Replace paired phone** in
+phone may have been exposed, run `weft pair --new-phone` (or **Replace paired phone** in
 Control Center): Station stops, gets a new identity, starts and shows a fresh QR.
-`weft rotate-pairing` alone replaces the stored identity but not the one a running Station
-holds in memory; restart Station after it.
 
 ## Remote shell access
 

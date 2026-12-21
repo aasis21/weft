@@ -7,7 +7,7 @@
 //   - kind: "devtunnel" → ~/.weft/devtunnel.json (runtime registry written by the relay child,
 //                                                  see devtunnel.mjs — not user config)
 // Station and the `weft` CLI pick up
-// whatever transport the user configured via `weft set-transport`. There is NO env var override
+// whatever transport the user configured via `weft connection`. There is NO env var override
 // for any of this (no WEFT_TRANSPORT, no .env) — a reinstall/rebuild only ever touches installed
 // code under ~/.copilot/extensions/weft, never these files, so it can never silently clobber the
 // user's choice or credentials. The config file is always read fresh; nothing here falls back to
@@ -98,11 +98,11 @@ export function loadTransportConfig({ baseDir } = {}) {
   return isValidTransportDescriptor(transport) ? transport : null;
 }
 
-/** Persist a transport descriptor as the user's chosen default (`weft set-transport`). Merges
+/** Persist a transport descriptor as the user's chosen default (`weft connection`). Merges
  * into weft.config.json rather than overwriting it, so other config keys survive. For
  * "supabase", the descriptor is a bare `{kind: "supabase"}` marker — url/anonKey are stored
  * separately via saveSupabaseCredentials so the pointer and the creds have independent
- * lifecycles (installer seeds the creds once; `set-transport supabase` flips the pointer
+ * lifecycles (installer seeds the creds once; `weft connection supabase` flips the pointer
  * without touching them; overrides pass fresh --url/--anon-key to overwrite the creds file). */
 export function saveTransportConfig(descriptor, { baseDir } = {}) {
   if (!isValidTransportDescriptor(descriptor)) {
@@ -164,7 +164,7 @@ export function supabaseCredentialsPath({ baseDir } = {}) {
   return supabaseCredsPath(baseDir);
 }
 
-/** Delete ~/.weft/supabase.json outright. Not called on `set-transport clear` (clearing the
+/** Delete ~/.weft/supabase.json outright. Not called when the connection is cleared (clearing the
  * pointer intentionally leaves stored creds in place so switching back is a one-liner); provided
  * for tests and future explicit "forget credentials" commands. */
 export function clearSupabaseCredentials({ baseDir } = {}) {
@@ -178,7 +178,7 @@ export function clearSupabaseCredentials({ baseDir } = {}) {
 /** Remove the persisted transport CHOICE (other config keys are left untouched, and stored
  * Supabase credentials at ~/.weft/supabase.json are left in place — clearing the pointer is
  * deliberately a lightweight action, not a "forget everything" nuke). After clearing, resolving
- * a transport requires running `weft set-transport` again to pick a kind. */
+ * a transport requires running `weft connection` again to pick a kind. */
 export function clearTransportConfig({ baseDir } = {}) {
   const config = loadConfig({ baseDir });
   if (!("transport" in config)) return;
@@ -196,10 +196,10 @@ export function clearTransportConfig({ baseDir } = {}) {
 
 const MAX_DEVICE_NAME_LENGTH = 60;
 
-/** Read the user-chosen display name for this device (`weft set-name`), or null if unset —
- * callers (station.mjs, weft.mjs's `weft start` header) fall back to os.hostname() themselves so
+/** Read the user-chosen display name for this device (`weft name`), or null if unset —
+ * callers (station.mjs, weft.mjs's `weft run` header) fall back to os.hostname() themselves so
  * this module has no opinion about the default. Set during install (install.ps1/install.sh
- * prompt, defaulting to the machine hostname) or any time after via `weft set-name`. */
+ * prompt, defaulting to the machine hostname) or any time after via `weft name`. */
 export function loadDeviceName({ baseDir } = {}) {
   const { deviceName } = loadConfig({ baseDir });
   return typeof deviceName === "string" && deviceName.trim() ? deviceName.trim() : null;

@@ -18,13 +18,13 @@ there is nothing per session to repair.
 
 | Situation | What happens | Source |
 | --- | --- | --- |
-| Windows sign-in or reboot | The scheduled task `Weft-station-<hash>` has a sign-in trigger and a 5-minute self-start trigger, so Station also comes back within 5 minutes if it is killed outright. It runs under a headless console host, so closing a terminal window cannot stop it. `weft start --no-autostart` registers it without either trigger. | `extension/src/station/lifecycle.mjs` |
-| macOS sign-in (best effort) | LaunchAgent `~/Library/LaunchAgents/dev.weft.station.plist` with `RunAtLoad` (off with `--no-autostart`) and `KeepAlive` on failed exits. | `lifecycle.mjs` |
-| Linux | A detached Node supervisor started by `weft start`; no autostart. | `lifecycle.mjs` |
-| Station crashes or exits | The supervisor restarts it after any exit unless `weft stop` wrote the stop marker: 1 s doubling to 30 s with ±20% jitter, reset after 60 s of healthy running. `weft status` shows the restart count and last exit. | `lifecycle.mjs` |
+| Windows sign-in or reboot | The scheduled task `Weft-station-<hash>` has a sign-in trigger and a 5-minute self-start trigger, so Station also comes back within 5 minutes if it is killed outright. It runs under a headless console host, so closing a terminal window cannot stop it. `weft on` registers both triggers. | `extension/src/station/lifecycle.mjs` |
+| macOS sign-in (best effort) | LaunchAgent `~/Library/LaunchAgents/dev.weft.station.plist` with `RunAtLoad` and `KeepAlive` on failed exits. | `lifecycle.mjs` |
+| Linux | A detached Node supervisor started by `weft on`; no autostart. | `lifecycle.mjs` |
+| Station crashes or exits | The supervisor restarts it after any exit unless `weft off` wrote the stop marker: 1 s doubling to 30 s with ±20% jitter, reset after 60 s of healthy running. `weft status` shows the restart count and last exit. | `lifecycle.mjs` |
 | Station hangs | An event-loop watchdog ticks every 5 s. Three lags over 15 s in a row, or one over 60 s that is not a sleep/resume, logs `station.event_loop_stalled` and exits with code 70; the supervisor restarts it. | `lifecycle.mjs` |
-| Upgrade from 0.2 | `weft start` and `weft stop` remove the 0.2 relay task (`Weft-relay-<hash>`) and its processes. | `lifecycle.mjs` |
-| `weft stop` | Writes `~/.weft/station.stop`; Station stays stopped, also across sign-in, until `weft start`. | `lifecycle.mjs` |
+| Upgrade from 0.2 | `weft on` and `weft off` remove the 0.2 relay task (`Weft-relay-<hash>`) and its processes. | `lifecycle.mjs` |
+| `weft off` | Writes `~/.weft/station.stop`; Station stays off, also across sign-in, until `weft on`. | `lifecycle.mjs` |
 
 ## How the connection recovers
 

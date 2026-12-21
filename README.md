@@ -79,26 +79,26 @@ weft
 ```
 
 Choose **Start Station** on **Overview**, then open **Pairing**. For terminal-only setup,
-run `weft start`; it prints the QR. Point your phone camera at the QR: it is a
+run `weft on`; it prints the QR. Point your phone camera at the QR: it is a
 `https://useweft.netlify.app/pair#…` link that opens the Weft Android app (or the web app)
 and pairs straight away. In-app **Scan QR to pair** → **Scan laptop QR** and **Paste code**
 still work.
 
-You pair once. Station is Weft's one background process: `weft start` installs it as a
+You pair once. Station is Weft's one background process: `weft on` installs it as a
 per-user service that starts when you sign in (Windows Task Scheduler; macOS LaunchAgent,
 best effort; Linux has no autostart), and restarts it after a crash or hang. You can close
-the terminal. `weft status` shows its state and `weft stop` stops it until the next
-`weft start`. `weft start --no-autostart` skips the sign-in trigger;
-`weft start --foreground` runs it in the terminal for diagnostics.
+the terminal. `weft status` shows its state, `weft restart` restarts it and `weft off` turns
+it off until the next `weft on`. `weft run` runs it in the terminal for debugging.
 
 **Choose what the phone sees.** Every Copilot session on the laptop connects to Station by
 itself. The phone sees sessions working inside the folders you list under Control Center →
 **Phone access**, plus sessions you show with `/weft show`; `/weft hide` hides one and
-`/weft status` reports the connection. Per folder, **Start** lets the phone start Copilot
-there and **Files** lets it browse files. Station enforces this on the laptop.
+`/weft` reports the connection. Per folder, **Start** lets the phone start Copilot
+there and **Files** lets it browse files. Station enforces this on the laptop. From the
+terminal, `weft access` shows the policy and `weft access add <path>` shares a folder.
 
 **Upgrading from 0.2.x?** Pair once more after updating the laptop and phone; 0.3.0 is not
-compatible with 0.2.x. `weft start` removes the old relay task and migrates registered
+compatible with 0.2.x. `weft on` removes the old relay task and migrates registered
 projects and file-sharing settings into phone access.
 
 **Laptop Control Center:** run `weft` (or `weft ui`) to open a private local app-style
@@ -119,9 +119,8 @@ or a replaced tunnel that needs a new QR. Station repairs the rest by itself; se
 autostart and the Dev Tunnels sign-in.
 
 **Local diagnostics:** logging is on by default for this laptop. Use **Settings → Local
-diagnostics**, or `weft set-logging off` / `weft set-logging on`. `weft show-logging`
-checks the setting; `weft logs` and **Diagnostics → Load diagnostics** show the latest 100
-sanitized entries. Logs include state changes and launch outcomes, not prompts, terminal
+diagnostics**, or `weft logs off` / `weft logs on`. `weft logs` shows the setting and,
+like **Diagnostics → Load diagnostics**, the latest 100 sanitized entries. Logs include state changes and launch outcomes, not prompts, terminal
 output or pairing secrets. **Diagnostics → Phone traffic** shows a metadata-only list of the
 latest 100 messages between Station and your phone. See
 [privacy and retention](PRIVACY.md#local-diagnostics).
@@ -136,7 +135,7 @@ On macOS, phone-launched CLI sessions open in Terminal.app. Clipboard text trans
 bounded Keep Awake leases, and battery/AC status work on Windows and macOS. Running-app
 lists and the shared terminal remain Windows-only.
 
-> **New phone?** Use `weft start --new-device` (or **Replace paired phone**) only when
+> **New phone?** Use `weft pair --new-phone` (or **Replace paired phone**) only when
 > replacing the trusted phone or after clearing the phone browser's storage.
 
 **Copilot app sessions** connect to Station like CLI sessions and appear on the phone when
@@ -329,7 +328,7 @@ See [`docs/setup.md`](docs/setup.md) for the full developer guide.
 | Doc | What |
 |---|---|
 | [`docs/setup.md`](docs/setup.md) | install, verify, run, and Supabase wiring |
-| [`docs/advanced.md`](docs/advanced.md) | phone access, `/weft show\|hide`, transports, pairing, and command reference |
+| [`docs/advanced.md`](docs/advanced.md) | phone access, `/weft show\|hide`, connections, pairing, and command reference |
 | [`docs/resilience-design.md`](docs/resilience-design.md) | how Station stays running and reconnects; status names |
 | [`docs/pairing.md`](docs/pairing.md) | the ECDH pairing handshake |
 | [`docs/security.md`](docs/security.md) | threat model & cryptography |

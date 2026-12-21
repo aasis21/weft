@@ -81,7 +81,7 @@
 
       <section id="requirements" aria-labelledby="requirements-title">
         <h2 id="requirements-title"><a class="heading-link" href="#requirements">Before you install</a></h2>
-        <p>Weft has three parts. <strong>Station</strong> is the one Weft background process on your laptop; <code>weft start</code> installs it to start at sign-in. The <strong>web app</strong> is the phone interface. A <strong>relay</strong> connects them over the internet; session traffic is encrypted between the paired endpoints.</p>
+        <p>Weft has three parts. <strong>Station</strong> is the one Weft background process on your laptop; <code>weft on</code> installs it to start at sign-in. The <strong>web app</strong> is the phone interface. A <strong>relay</strong> connects them over the internet; session traffic is encrypted between the paired endpoints.</p>
         <dl class="facts">
           <div><dt>Laptop</dt><dd><strong>Node.js 20 or newer</strong>, PowerShell or Bash, and access to Copilot. Device Station launches require an installed, signed-in <a href="https://github.com/github/copilot-cli">Copilot CLI</a>; local Copilot app sessions connect to Station too.</dd></div>
           <div><dt>Phone</dt><dd>A current browser with JavaScript, Web Crypto, and browser storage. Allow camera access when you scan a QR. No Weft account or app-store download is required.</dd></div>
@@ -105,7 +105,7 @@
         <div class="code-example"><div class="code-label">All platforms &middot; laptop terminal</div><pre tabindex="0" role="region" aria-label="Open the laptop Control Center"><code>weft</code></pre></div>
         <p><strong>You should see:</strong> the local Control Center in its own app-style window. Choose <strong>Overview &rarr; Start Station</strong>, then open <strong>Pairing</strong> for the QR. <code>weft ui</code> opens the same dashboard; <code>weft help</code> shows terminal help. Opening the UI does not start a worker or activate sessions.</p>
         <p>The window uses installed Edge/Chrome/Chromium with a separate local profile, not Electron. <code>weft ui --browser</code> explicitly opens the default browser. When no supported Chromium is found, Weft reports its browser fallback; it never installs one automatically.</p>
-        <p>For terminal-only operation, use <code>weft start</code>; it prints the QR. It installs Station as a per-user service that starts when you sign in (Windows Task Scheduler; macOS LaunchAgent, best effort; Linux has no autostart) and restarts it after a crash, so you can close the terminal and do not need to run it again. <code>weft start --no-autostart</code> skips the sign-in trigger and <code>weft start --foreground</code> keeps Station in the terminal for diagnostics. Use <code>weft status</code> to check it and <code>weft stop</code> to stop it until the next <code>weft start</code>. Upgrading from 0.2.x? Pair once more; 0.3.0 is not compatible with 0.2.x.</p>
+        <p>For terminal-only operation, use <code>weft on</code>; it prints the QR. It installs Station as a per-user service that starts when you sign in (Windows Task Scheduler; macOS LaunchAgent, best effort; Linux has no autostart) and restarts it after a crash, so you can close the terminal and do not need to run it again. <code>weft run</code> keeps Station in the foreground of this terminal for debugging. Use <code>weft status</code> to check it, <code>weft restart</code> to restart it and <code>weft off</code> to turn it off until the next <code>weft on</code>. Upgrading from 0.2.x? Pair once more; 0.3.0 is not compatible with 0.2.x.</p>
         <p>If <code>weft</code> is not found, open a new terminal and follow <a href="#command-not-found">the command-not-found steps</a>.</p>
         <h3 id="connect-phone"><a class="heading-link" href="#connect-phone">3. Pair from your phone</a></h3>
         <ol>
@@ -135,7 +135,7 @@
         <p>A session that is already running opens directly instead of starting a second copy. Resuming launches Copilot CLI in a new terminal on the laptop.</p>
         <p>Each Start or Resume carries a one-time launch token. The phone shows the launch as connected when the new session dials Station; otherwise Station reports the cause after 30 seconds, or a timeout after 2 minutes. Retry only after a reported failure.</p>
         <h3 id="session-permissions"><a class="heading-link" href="#session-permissions">Choose permissions deliberately</a></h3>
-        <p>The launch form offers <strong>Default</strong> and <strong>Allow all</strong>. Default uses Copilot's normal permission behavior. <strong>Allow all lets tools, file paths, and URLs proceed without confirmation</strong>; enable it only when that level of access is intentional. These are permission choices, not interactive / plan / autopilot modes.</p>
+        <p>The launch form offers <strong>Ask first</strong> and <strong>Allow all</strong>. Ask first uses Copilot's normal permission behavior. The laptop chooses the starting choice with <code>weft access permission &lt;ask|allow-all&gt;</code>; the phone can only narrow it. <strong>Allow all lets tools, file paths, and URLs proceed without confirmation</strong>; enable it only when that level of access is intentional. These are permission choices, not interactive / plan / autopilot modes.</p>
         <h3 id="session-controls"><a class="heading-link" href="#session-controls">Work with a session</a></h3>
         <dl class="facts">
           <div><dt>Prompts</dt><dd>Send requests from the composer and follow streamed replies and tool activity in the thread.</dd></div>
@@ -150,38 +150,38 @@
           <figcaption>A permission request in the session thread. Review the action before answering. <a href="assets/session-transcript.webp">View the full screenshot</a> or <a href="assets/session-chat.webp">another session view</a>.</figcaption>
         </figure>
         <h3 id="single-session"><a class="heading-link" href="#single-session">Show or hide one session</a></h3>
-        <p>Run <code>/weft show</code> (or just <code>/weft</code>) inside a Copilot session to show it on the phone even outside your shared folders, <code>/weft hide</code> to hide it, and <code>/weft status</code> to see whether Station runs, the phone is connected and the session is visible. Since 0.3, <code>/weft</code> no longer shows a terminal QR in CLI or a pairing canvas in the local GitHub Copilot app, and asking Copilot to open Weft pairing no longer applies: the phone pairs once with Station.</p>
+        <p>Run <code>/weft show</code> inside a Copilot session to show it on the phone even outside your shared folders, <code>/weft hide</code> to hide it, and <code>/weft</code> (or <code>/weft status</code>) to see whether Station runs, the phone is connected and the session is visible. Since 0.3, <code>/weft</code> no longer shows a terminal QR in CLI or a pairing canvas in the local GitHub Copilot app, and asking Copilot to open Weft pairing no longer applies: the phone pairs once with Station.</p>
         <p>Local app sessions connect to Station like CLI sessions; cloud and remote-host app sessions are not discovered on this laptop.</p>
         <h3 id="session-status"><a class="heading-link" href="#session-status">Find existing work</a></h3>
         <p>The device view groups work under <strong>Active Copilot sessions</strong> and <strong>Inactive Copilot sessions</strong>. A saved transcript is not proof of a live connection. <strong>Archived</strong> means the phone is not keeping that session open; reopen it to reconnect. When the laptop cannot be reached, the status bar above the composer names the reason, such as <strong>Laptop offline</strong>, <strong>Laptop has no internet</strong> or a Dev Tunnels sign-in to renew with <code>weft signin</code>.</p>
         <p>The device's quick actions include <strong>Start Copilot</strong>, <strong>Resume Copilot</strong>, <strong>Clipboard</strong>, <strong>Keep Awake</strong>, and <strong>Open terminal</strong>. Clipboard transfers text only when requested; Keep Awake temporarily prevents idle system sleep without keeping the display on. Both utilities support Windows and macOS. Each utility is enabled only when the connected laptop supports it.</p>
         <h3 id="open-terminal"><a class="heading-link" href="#open-terminal">Open a shared terminal</a></h3>
-        <p>On a supported Windows laptop with Station running (<code>weft start</code> once), choose <strong>Open terminal</strong> on the phone. Terminal access is enabled by default. The first open creates one real shell and a visible laptop attach window. Opening again reconnects to that same shell, not a second terminal.</p>
+        <p>On a supported Windows laptop with Station running (<code>weft on</code> once), choose <strong>Open terminal</strong> on the phone. Terminal access is enabled by default. The first open creates one real shell and a visible laptop attach window. Opening again reconnects to that same shell, not a second terminal.</p>
         <p>Tap <strong>Keyboard</strong> to type at the real shell prompt. Enter submits; Up and Down use shell history or navigate an interactive program. Special keys stay visible below the terminal. For longer commands, expand <strong>Write / paste</strong> and choose <strong>Run</strong> when ready. Clipboard paste opens that editor for review, never automatic execution.</p>
         <p>Use <strong>Take control</strong> when the laptop owns input. While the phone has control, the shared grid fits its display and adjusts around the phone keyboard. <strong>Details</strong> holds the starting directory, shell information, and <strong>Reattach</strong>. Leaving the page keeps the same shell running on the laptop.</p>
         <p>Leaving the phone page keeps the shell running while Station remains running. Reconnect restores available screen state and bounded scrollback without repeating commands. Confirmed <strong>Close terminal</strong>, closing its laptop window, or stopping Station ends the terminal.</p>
-        <p class="note"><strong>Direct shell access is enabled by default.</strong> To disable it, turn off <strong>Allow the phone to open a terminal</strong> under Control Center &rarr; Phone access, or set <code>"terminal": false</code> in the <code>phoneAccess</code> section of <code>~/.weft/weft.config.json</code>; Station applies it immediately. It runs with your local account's permissions, without Copilot approval prompts; a workspace is not a sandbox. Terminal contents are excluded from Weft diagnostic logs, but your shell and programs can maintain their own history. A separate file browser is not provided.</p>
+        <p class="note"><strong>Direct shell access is enabled by default.</strong> To disable it, run <code>weft access terminal off</code>, turn off <strong>Allow the phone to open a terminal</strong> under Control Center &rarr; Phone access, or set <code>"terminal": false</code> in the <code>phoneAccess</code> section of <code>~/.weft/weft.config.json</code>; Station applies it immediately. It runs with your local account's permissions, without Copilot approval prompts; a workspace is not a sandbox. Terminal contents are excluded from Weft diagnostic logs, but your shell and programs can maintain their own history. A separate file browser is not provided.</p>
         <p class="source-link">See <a href="https://github.com/aasis21/weft/blob/main/docs/terminal.md">terminal controls, access boundaries, and troubleshooting</a>.</p>
         <p class="source-link">More detail: <a href="https://github.com/aasis21/weft/blob/main/docs/advanced.md">advanced usage on GitHub</a>.</p>
       </section>
 
       <section id="projects" aria-labelledby="projects-title">
         <h2 id="projects-title"><a class="heading-link" href="#projects">Choose what the phone sees</a></h2>
-        <p>The <strong>phone access policy</strong> decides which sessions and folders the phone may use. Edit it in Control Center &rarr; <strong>Phone access</strong>; Station enforces it on the laptop. Sessions working inside a listed folder are shown; others are hidden unless you show them with <code>/weft show</code>. Per folder, <strong>Start</strong> lets the phone start Copilot there and <strong>Files</strong> lets it browse files there; a shown session's own folder is browsable unless excluded. The device page lists folders with Start as <strong>Copilot workspaces</strong>; the CLI calls them <strong>projects</strong>. Adding a folder does not upload, copy, or create it. Registered projects from 0.2 are migrated automatically.</p>
+        <p>The <strong>phone access policy</strong> decides which sessions and folders the phone may use. Edit it in Control Center &rarr; <strong>Phone access</strong>; Station enforces it on the laptop. Sessions working inside a listed folder are shown; others are hidden unless you show them with <code>/weft show</code>. Per folder, <strong>Start</strong> lets the phone start Copilot there and <strong>Files</strong> lets it browse files there; a shown session's own folder is browsable unless excluded. The device page lists folders with Start as <strong>Copilot workspaces</strong>; <code>weft access</code> lists every folder. Adding a folder does not upload, copy, or create it. Registered projects from 0.2 are migrated automatically.</p>
         <h3 id="register-project"><a class="heading-link" href="#register-project">Add a working directory</a></h3>
-        <p>Use Control Center, or the CLI below. Replace the example path with your own and quote paths containing spaces. <code>--default</code> makes this folder the default choice.</p>
-        <div class="code-example"><div class="code-label">Windows &middot; laptop PowerShell</div><pre tabindex="0" role="region" aria-label="Register a Windows project"><code>weft add-project my-app "C:\Projects\my-app" --default
-weft list-projects</code></pre></div>
-        <div class="code-example"><div class="code-label">macOS or Linux &middot; laptop terminal</div><pre tabindex="0" role="region" aria-label="Register a macOS or Linux project"><code>weft add-project my-app "$HOME/projects/my-app" --default
-weft list-projects</code></pre></div>
-        <p><strong>You should see:</strong> the folder in <code>weft list-projects</code> and under Phone access. Station sends the phone the updated list right away.</p>
+        <p>Use Control Center, or the CLI below. Replace the example path with your own and quote paths containing spaces. The folder's name defaults to its last path segment (<code>--name</code> changes it); Start and Files are on (<code>--no-start</code>, <code>--no-files</code> turn them off); <code>--default</code> makes this folder the default choice.</p>
+        <div class="code-example"><div class="code-label">Windows &middot; laptop PowerShell</div><pre tabindex="0" role="region" aria-label="Share a Windows folder"><code>weft access add "C:\Projects\my-app" --default
+weft access</code></pre></div>
+        <div class="code-example"><div class="code-label">macOS or Linux &middot; laptop terminal</div><pre tabindex="0" role="region" aria-label="Share a macOS or Linux folder"><code>weft access add "$HOME/projects/my-app" --default
+weft access</code></pre></div>
+        <p><strong>You should see:</strong> the folder in <code>weft access</code> and under Phone access. Station sends the phone the updated list right away.</p>
         <p>The <strong>Copilot workspaces</strong> card shows names, folder paths, and the default marker. It initially shows up to four folders; choose <strong>Show all workspaces</strong> to expand a longer list. To launch work, use <strong>Start Copilot</strong> and choose the folder there.</p>
-        <h3 id="project-defaults"><a class="heading-link" href="#project-defaults">Rename the device or change a project</a></h3>
+        <h3 id="project-defaults"><a class="heading-link" href="#project-defaults">Rename the device or change a folder</a></h3>
         <dl class="facts">
-          <div><dt>Default folder</dt><dd><code>weft set-default my-app</code> selects an already added folder.</dd></div>
-          <div><dt>Moved folder</dt><dd>Run <code>weft add-project</code> again with the same name and the new existing path. This replaces that entry.</dd></div>
-          <div><dt>Remove folder</dt><dd><code>weft remove-project my-app</code> removes it from phone access, including its Files setting, <strong>not the folder or its files</strong>.</dd></div>
-          <div><dt>Device name</dt><dd><code>weft set-name "Work laptop"</code> gives the laptop a recognizable label. Restart Station for the phone to see the new name.</dd></div>
+          <div><dt>Default folder</dt><dd><code>weft access default my-app</code> selects an already added folder by name or path.</dd></div>
+          <div><dt>Changed settings</dt><dd>Run <code>weft access add</code> again with the same path to change its name, Start or Files. This replaces that entry.</dd></div>
+          <div><dt>Remove folder</dt><dd><code>weft access remove my-app</code> removes it from phone access, including its Files setting, <strong>not the folder or its files</strong>.</dd></div>
+          <div><dt>Device name</dt><dd><code>weft name "Work laptop"</code> gives the laptop a recognizable label and restarts a running Station so the phone sees it.</dd></div>
         </dl>
         <p class="note">Folders are launch and sharing locations, not a security sandbox. Copilot's permissions and your organization policies still govern what a session may do.</p>
       </section>
@@ -210,14 +210,14 @@ weft list-projects</code></pre></div>
 
       <section id="updates" aria-labelledby="updates-title">
         <h2 id="updates-title"><a class="heading-link" href="#updates">Keep Weft updated</a></h2>
-        <p>The laptop installation and phone web app update separately. An ordinary update does not require a clean installation or a new pairing. The one exception is upgrading from 0.2.x to 0.3.0, which needs one new pairing.</p>
+        <p>The laptop installation and phone web app update separately. An ordinary update does not require a reset or a new pairing. The one exception is upgrading from 0.2.x to 0.3.0, which needs one new pairing.</p>
         <div class="code-example"><div class="code-label">Laptop terminal</div><pre tabindex="0" role="region" aria-label="Check and update Weft"><code>weft version
 weft update --check
 weft update</code></pre></div>
         <ol>
           <li><strong>Check:</strong> <code>weft version</code> shows the installed version; <code>weft update --check</code> compares it with the hosted release without installing.</li>
           <li><strong>Update the laptop:</strong> <code>weft update</code> downloads and verifies the code bundles and usage skill against the published SHA-256 manifest. It preserves configuration, the phone access policy, logs, and persistent pairing material under <code>~/.weft/</code>.</li>
-          <li><strong>Reload:</strong> the update restarts a running Station on the new code and asks open sessions to reload Weft once idle (a busy session waits for its turn to end). <strong>Reload Weft in open sessions</strong> in Control Center does the same. Restart sessions still on 0.2.x.</li>
+          <li><strong>Reload:</strong> the update restarts a running Station on the new code, migrates settings in <code>~/.weft/weft.config.json</code> when a release renames one, and asks open sessions to reload Weft once idle (a busy session waits for its turn to end). <strong>Reload Weft in open sessions</strong> in Control Center does the same. Restart sessions still on 0.2.x.</li>
           <li><strong>Refresh the phone:</strong> reload the web app, or close and reopen the installed PWA. Do not clear its storage just to refresh the UI.</li>
         </ol>
         <h3 id="versions"><a class="heading-link" href="#versions">Compare phone and laptop versions</a></h3>
@@ -244,12 +244,12 @@ weft update</code></pre></div>
           <li>Run the command below on the laptop, or choose <strong>Replace paired phone</strong> on Control Center's Pairing page. Station stops, gets a new identity and starts again.</li>
           <li>On the intended phone/browser, open the scanner and scan the new QR.</li>
         </ol>
-        <div class="code-example"><div class="code-label">Laptop terminal &middot; replaces existing phone trust</div><pre tabindex="0" role="region" aria-label="Replace the phone pairing"><code>weft start --new-device</code></pre></div>
-        <p><strong>Result:</strong> the previously trusted phone identity can no longer reconnect to the new station identity. This is not an additional-phone invitation, and it does not restore deleted phone-local history. <code>--rotate-pairing</code> is an alias for <code>--new-device</code>.</p>
+        <div class="code-example"><div class="code-label">Laptop terminal &middot; replaces existing phone trust</div><pre tabindex="0" role="region" aria-label="Replace the phone pairing"><code>weft pair --new-phone</code></pre></div>
+        <p><strong>Result:</strong> the previously trusted phone identity can no longer reconnect to the new station identity. This is not an additional-phone invitation, and it does not restore deleted phone-local history.</p>
         <p class="note">An unclaimed QR grant expires after <strong>10 minutes</strong> and belongs to the first phone key that successfully claims it. Keep QR images and copied payloads private.</p>
         <h3 id="revoke-pairing"><a class="heading-link" href="#revoke-pairing">Lost phone or exposed QR</a></h3>
-        <p>Run <code>weft start --new-device</code> as above. <code>weft rotate-pairing</code> only replaces the stored identity; restart Station afterwards (<code>weft stop</code>, <code>weft start</code>), because a running Station still holds the old keys.</p>
-        <p>When the Dev Tunnel was recreated or you switched transport, the phone shows <strong>Laptop address changed &middot; scan a new QR</strong>. You do not need to replace it: run <code>weft pair</code> (or open Control Center &rarr; Pairing) and scan that QR with the paired phone. It keeps its pairing and reconnects on the new address.</p>
+        <p>Run <code>weft pair --new-phone</code> as above. It restarts Station with the new identity before it shows the new QR, so the old keys stop working at once.</p>
+        <p>When the Dev Tunnel was recreated or you switched the connection, the phone shows <strong>Laptop address changed &middot; scan a new QR</strong>. You do not need to replace it: run <code>weft pair</code> (or open Control Center &rarr; Pairing) and scan that QR with the paired phone. It keeps its pairing and reconnects on the new address.</p>
         <h3 id="pairing-lifetime"><a class="heading-link" href="#pairing-lifetime">How long pairing lasts</a></h3>
         <p>Pairing lasts until you replace the phone. Station keeps one trusted phone key in <code>~/.weft/pairing-identity.json</code>; there is no per-session pairing and no setting to pair fresh on every start.</p>
         <p class="source-link">For the exchange and key lifetimes, see the <a href="https://github.com/aasis21/weft/blob/main/docs/pairing.md">pairing protocol on GitHub</a>.</p>
@@ -278,11 +278,11 @@ weft update</code></pre></div>
         </ol>
         <p>Do not delete <code>~/.weft/</code>: it holds your configuration and pairing identity, not the missing executable's PATH entry.</p>
         <h3 id="scan-failed"><a class="heading-link" href="#scan-failed">The camera or QR scan does not work</a></h3>
-        <p>Open the HTTPS app directly in a supported browser, not an embedded preview. Allow camera access in the browser/site settings and retry the scanner. On keyboard-and-mouse devices, you can use the paste-payload option instead. An unclaimed QR expires after 10 minutes. If the QR is expired or already claimed by a different phone identity, use <a href="#recovery">the new-device recovery flow</a>.</p>
+        <p>Open the HTTPS app directly in a supported browser, not an embedded preview. Allow camera access in the browser/site settings and retry the scanner. On keyboard-and-mouse devices, you can use the paste-payload option instead. An unclaimed QR expires after 10 minutes. If the QR is expired or already claimed by a different phone identity, use <a href="#recovery">the new-phone recovery flow</a>.</p>
         <h3 id="offline"><a class="heading-link" href="#offline">The phone stays offline or reconnecting</a></h3>
         <ol>
           <li>Keep the laptop awake and check <code>weft status</code>. It shows the Station state and, while Station repairs the connection by itself, why.</li>
-          <li>Run <code>weft show-transport</code>. For Dev Tunnel, <strong>Sign-in required</strong> means run <code>weft signin</code>; <strong>scan a new QR</strong> means the tunnel was replaced: run <code>weft pair</code> and scan its QR with the paired phone. <code>weft doctor</code> checks the sign-in and autostart.</li>
+          <li>Run <code>weft connection</code>. For Dev Tunnel, <strong>Sign-in required</strong> means run <code>weft signin</code>; <strong>scan a new QR</strong> means the tunnel was replaced: run <code>weft pair</code> and scan its QR with the paired phone. <code>weft doctor</code> checks the sign-in and autostart.</li>
           <li>Read the station error and use the phone's <strong>Trouble connecting?</strong> connectivity test. Network policy can block HTTPS/WebSocket traffic even when ordinary browsing works.</li>
           <li>Compare versions using <code>weft update --check</code> and <a href="#versions">Settings &gt; About</a>. Restart after an update.</li>
         </ol>
@@ -306,20 +306,20 @@ weft update</code></pre></div>
         <p class="note">Payloads can contain private content. Review and redact before sharing; compaction is not a promise that a raw log is safe to publish.</p>
         <p>Diagnostic logs exclude terminal requests, output, and reconnect screen state. A shared terminal is not a persisted Weft transcript; the shell or invoked programs can still keep their own history.</p>
         <h4>Laptop-local diagnostics</h4>
-        <p>These are separate from the phone event views above. Use <strong>Settings &rarr; Local diagnostics</strong> in Control Center or <code>weft set-logging on|off</code> for this laptop; <code>weft show-logging</code> checks it. The default is on. Writers honor the switch on their next write. Existing logs, Copilot history and the phone cache remain unchanged.</p>
+        <p>These are separate from the phone event views above. Use <strong>Settings &rarr; Local diagnostics</strong> in Control Center or <code>weft logs on|off</code> for this laptop; <code>weft logs</code> shows the setting. The default is on. Writers honor the switch on their next write. Existing logs, Copilot history and the phone cache remain unchanged.</p>
         <p><strong>Diagnostics &rarr; Load diagnostics</strong> and <code>weft logs</code> explicitly show at most 100 sanitized entries from Station, management and sessions, including state changes and launch outcomes. Prompts, terminal output, paths, names, credentials and pairing keys are excluded; logs are not uploaded. <code>~/.weft/station.log</code> rotates around 1 MB with one backup. See <a href="https://github.com/aasis21/weft/blob/main/PRIVACY.md">privacy and retention details</a>.</p>
         <p><strong>Diagnostics &rarr; Phone traffic</strong> lists the latest 100 encrypted messages between Station and your phone: time, direction, readable event, count and result. It keeps metadata only, in Station's memory, and records nothing while local logging is off.</p>
         <h3 id="report-problem"><a class="heading-link" href="#report-problem">Report a problem safely</a></h3>
         <p>Open a <a href="https://github.com/aasis21/weft/issues/new/choose">GitHub issue</a> with the smallest reproducible example. Include:</p>
         <ul>
           <li>Phone OS/browser, laptop OS, and the versions of Copilot and both Weft endpoints.</li>
-          <li>Transport, whether this is a new pairing or a reconnect, and whether browser storage changed.</li>
+          <li>Connection (relay), whether this is a new pairing or a reconnect, and whether browser storage changed.</li>
           <li>Steps, expected result, actual result, and the approximate time of the failure.</li>
           <li>Sanitized error text or a relevant event name, not a full raw log dump.</li>
         </ul>
         <p><strong>Do not include QR payloads, pairing keys, tokens, private source, or transcripts.</strong> Use the <a href="https://github.com/aasis21/weft/blob/main/SECURITY.md">private security reporting instructions</a> for sensitive problems.</p>
         <h3 id="uninstall"><a class="heading-link" href="#uninstall">Remove Weft or local data</a></h3>
-        <p>From a repository checkout, <code>./uninstall.ps1</code> or <code>./uninstall.sh</code> stops Station, removes its Task Scheduler task (<code>Weft-station-&lt;hash&gt;</code>, plus any 0.2 <code>Weft-relay-&lt;hash&gt;</code>) or macOS LaunchAgent, and deletes <code>~/.copilot/extensions/weft/</code> and <code>~/.copilot/skills/weft-how-to-use/</code>. By hand: run <code>weft stop</code>, delete that task or LaunchAgent, then those folders. Remove <code>~/.weft/</code> only if you also intend to delete configuration, the phone access policy, session catch-up stores, logs, and persistent pairing keys.</p>
+        <p>From a repository checkout, <code>./uninstall.ps1</code> or <code>./uninstall.sh</code> stops Station, removes its Task Scheduler task (<code>Weft-station-&lt;hash&gt;</code>, plus any 0.2 <code>Weft-relay-&lt;hash&gt;</code>) or macOS LaunchAgent, and deletes <code>~/.copilot/extensions/weft/</code> and <code>~/.copilot/skills/weft-how-to-use/</code>. By hand: run <code>weft off</code>, delete that task or LaunchAgent, then those folders. Remove <code>~/.weft/</code> only if you also intend to delete configuration, the phone access policy, session catch-up stores, logs, and persistent pairing keys.</p>
         <p>On the phone, remove a session to delete its cached transcript. Clear site/app data to delete local pairings and history. Uninstalling a PWA shortcut alone may leave browser site data behind. Clearing data is destructive and requires pairing again.</p>
       </section>
 
@@ -351,54 +351,53 @@ weft update</code></pre></div>
         <h2 id="commands-title"><a class="heading-link" href="#commands">Command reference</a></h2>
         <p>Run <code>weft</code> commands in your <strong>laptop shell</strong>. Run <code>/weft show</code>, <code>/weft hide</code> or <code>/weft status</code> inside a <strong>Copilot CLI or local Copilot app session</strong>. Neither belongs in the phone's prompt composer.</p>
         <p class="note"><code>&lt;value&gt;</code> means required; <code>[option]</code> means optional. Replace placeholders without typing the brackets. For alternatives separated by <code>|</code>, choose one value.</p>
-        <h3 id="connection-commands"><a class="heading-link" href="#connection-commands">Connection &amp; pairing</a></h3>
-        <div class="table-wrap" tabindex="0" role="region" aria-label="Connection and pairing commands">
+        <p>The tables follow <code>weft help</code>.</p>
+        <h3 id="connection-commands"><a class="heading-link" href="#connection-commands">Station &amp; phone</a></h3>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Station and phone commands">
           <table><thead><tr><th scope="col">Laptop shell command</th><th scope="col">Purpose</th></tr></thead><tbody>
             <tr><td><code>weft</code> / <code>weft ui</code></td><td>Open Control Center in its own Chromium app-style window. Does not start Station.</td></tr>
             <tr><td><code>weft ui --browser</code></td><td>Open the same private local dashboard in the default browser instead.</td></tr>
             <tr><td><code>weft ui status</code> / <code>weft ui stop</code></td><td>Inspect or stop only the local UI host; Station remains unchanged.</td></tr>
             <tr><td><code>weft ui shortcut</code></td><td>Add the Windows desktop shortcut.</td></tr>
-            <tr><td><code>weft start [--no-autostart]</code></td><td>Install Station to start at sign-in (or not), start it, and print the QR while no phone is paired. Removes the 0.2 relay task.</td></tr>
-            <tr><td><code>weft start --foreground</code></td><td>Run Station in this terminal for diagnostics.</td></tr>
-            <tr><td><code>weft status</code> / <code>weft stop</code></td><td>Check Station; stop it until the next <code>weft start</code>, also across sign-in.</td></tr>
-            <tr><td><code>weft start --new-device</code></td><td>Replace phone trust and start with a fresh QR.</td></tr>
-            <tr><td><code>weft start --help</code></td><td>Show station options without starting.</td></tr>
-            <tr><td><code>weft pair</code></td><td>Show the pairing QR again while no phone is paired.</td></tr><tr><td><code>weft signin [--github] [--device-code]</code></td><td>Renew the Dev Tunnels sign-in when Station reports it is required.</td></tr><tr><td><code>weft doctor</code></td><td>Check Copilot, extension loading, Station autostart and the Dev Tunnels sign-in.</td></tr>
-            <tr><td><code>weft rotate-pairing</code></td><td>Replace the stored identity; restart Station afterwards.</td></tr>
+            <tr><td><code>weft on</code></td><td>Turn Station on now and at every sign-in (plus a 5-minute self-start); print the QR when one is needed. Replaces a Station from another version and removes the 0.2 relay task.</td></tr>
+            <tr><td><code>weft off</code></td><td>Turn Station off; it stays off, also across sign-in, until <code>weft on</code>.</td></tr>
+            <tr><td><code>weft restart</code></td><td>Restart Station now, keeping its autostart.</td></tr>
+            <tr><td><code>weft run</code></td><td>Run Station in this terminal for debugging (Ctrl+C stops it).</td></tr>
+            <tr><td><code>weft status</code></td><td>Show Station, connection, sessions and phone.</td></tr>
+            <tr><td><code>weft doctor</code></td><td>Check Copilot, extension loading, Station autostart and the Dev Tunnels sign-in.</td></tr>
+            <tr><td><code>weft signin [--github] [--device-code]</code></td><td>Renew the Dev Tunnels sign-in when Station reports it is required.</td></tr>
+            <tr><td><code>weft pair</code></td><td>Show the pairing QR: for a first phone, or the new address for the paired phone.</td></tr>
+            <tr><td><code>weft pair --new-phone</code></td><td>Pair a different phone: new laptop identity, Station restarted, new QR. The current phone loses access.</td></tr>
+            <tr><td><code>weft name [&lt;name&gt;]</code></td><td>Show the laptop's name, or set it and restart a running Station so the phone sees it.</td></tr>
           </tbody></table>
         </div>
-        <p><strong>Inside Copilot:</strong> <code>/weft show</code> and <code>/weft hide</code> show or hide the current session on the phone; <code>/weft status</code> reports the connection. See <a href="#single-session">show or hide one session</a>.</p>
-        <h3 id="project-commands"><a class="heading-link" href="#project-commands">Folders &amp; device identity</a></h3>
-        <div class="table-wrap" tabindex="0" role="region" aria-label="Project and device commands">
+        <p><strong>Inside Copilot:</strong> <code>/weft show</code> and <code>/weft hide</code> show or hide the current session on the phone; <code>/weft</code> or <code>/weft status</code> reports the connection. See <a href="#single-session">show or hide one session</a>.</p>
+        <h3 id="project-commands"><a class="heading-link" href="#project-commands">Phone access &amp; logs</a></h3>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Phone access and log commands">
           <table><thead><tr><th scope="col">Laptop shell command</th><th scope="col">Purpose</th></tr></thead><tbody>
-            <tr><td><code>weft add-project &lt;name&gt; &lt;path&gt; [--default]</code></td><td>Add or replace a folder with Start in phone access.</td></tr>
-            <tr><td><code>weft list-projects</code></td><td>List folders with Start and the default.</td></tr>
-            <tr><td><code>weft set-default &lt;name&gt;</code></td><td>Select an already added folder as the default.</td></tr>
-            <tr><td><code>weft remove-project &lt;name&gt;</code></td><td>Remove a folder from phone access, not its files.</td></tr>
-            <tr><td><code>weft set-name &lt;name&gt;</code></td><td>Name the laptop. Restart Station to publish the new label.</td></tr>
-            <tr><td><code>weft show-name</code></td><td>Show the configured label or OS hostname.</td></tr>
-            <tr><td><code>weft set-logging on|off</code></td><td>Enable or disable new local Weft diagnostic writes for this laptop.</td></tr>
-            <tr><td><code>weft show-logging</code> / <code>weft logs</code></td><td>Check the setting or explicitly read up to 100 sanitized local entries.</td></tr>
-            <tr><td><code>weft set-permission &lt;default|allow-all&gt;</code></td><td>Set the approvals for sessions started from the phone.</td></tr>
-            <tr><td><code>weft show-permission</code></td><td>Inspect the default launch approval mode.</td></tr>
+            <tr><td><code>weft access</code></td><td>Show the phone access policy: folders, terminal, permission, shown and hidden sessions, file exclusions.</td></tr>
+            <tr><td><code>weft access add &lt;path&gt; [--name &lt;name&gt;] [--default] [--no-start] [--no-files]</code></td><td>Share an existing folder; Start and Files are on unless turned off. Adding the same path again replaces its entry.</td></tr>
+            <tr><td><code>weft access remove &lt;folder&gt;</code></td><td>Remove a folder (by name or path) from phone access, not its files.</td></tr>
+            <tr><td><code>weft access default &lt;folder&gt;</code></td><td>Select an already added folder as the default.</td></tr>
+            <tr><td><code>weft access terminal &lt;on|off&gt;</code></td><td>Allow or refuse the phone's shared terminal.</td></tr>
+            <tr><td><code>weft access permission &lt;ask|allow-all&gt;</code></td><td>Set the approvals for sessions started from the phone.</td></tr>
+            <tr><td><code>weft logs</code></td><td>Show whether local diagnostics are on and up to 100 sanitized local entries.</td></tr>
+            <tr><td><code>weft logs &lt;on|off&gt;</code></td><td>Enable or disable new local Weft diagnostic writes for this laptop.</td></tr>
           </tbody></table>
         </div>
-        <h3 id="maintenance-commands"><a class="heading-link" href="#maintenance-commands">Updates, transport &amp; installation</a></h3>
+        <h3 id="maintenance-commands"><a class="heading-link" href="#maintenance-commands">Connection, updates &amp; installation</a></h3>
         <div class="table-wrap" tabindex="0" role="region" aria-label="Maintenance and relay commands">
           <table><thead><tr><th scope="col">Laptop shell command</th><th scope="col">Purpose</th></tr></thead><tbody>
             <tr><td><code>weft version</code></td><td>Show the installed version.</td></tr>
             <tr><td><code>weft update --check</code></td><td>Compare with the hosted version without installing.</td></tr>
-            <tr><td><code>weft update</code></td><td>Verify and install hosted code; preserve laptop configuration and pairing data.</td></tr>
-            <tr><td><code>weft show-transport</code></td><td>Show the configured relay and its configuration location.</td></tr>
-            <tr><td><code>weft set-transport &lt;supabase|devtunnel&gt;</code></td><td>Choose the relay and restart a running Station. Pair the phone again afterwards.</td></tr>
-            <tr><td><code>weft set-transport clear</code></td><td>Clear the choice, not the saved Supabase details. Select a transport again before pairing.</td></tr>
-            <tr><td><code>weft terminal attach</code></td><td>Internal laptop frontend for the Station-owned shared terminal; not arbitrary terminal takeover.</td></tr>
-            <tr><td><code>weft install [--from &lt;dir&gt;] [--skill &lt;file&gt;]</code></td><td>Install code bundles and the usage skill; developer/source installation option.</td></tr>
-            <tr><td><code>weft clean-install [--yes]</code></td><td><strong>Destructive:</strong> delete installed code and <code>~/.weft/</code> data, then reinstall. <code>--yes</code> skips confirmation.</td></tr>
+            <tr><td><code>weft update</code></td><td>Verify and install hosted code, restart a running Station on it, migrate settings and reload open sessions; keeps laptop configuration and pairing data.</td></tr>
+            <tr><td><code>weft connection</code></td><td>Show how the phone reaches this laptop: the relay, its public URL and the configuration location.</td></tr>
+            <tr><td><code>weft connection &lt;devtunnel|supabase&gt;</code></td><td>Choose the relay and restart a running Station. Then run <code>weft pair</code> and scan its QR with the phone.</td></tr>
+            <tr><td><code>weft reset [--yes]</code></td><td><strong>Destructive:</strong> delete pairing and all Weft settings in <code>~/.weft/</code> plus installed code, then reinstall. <code>--yes</code> skips confirmation.</td></tr>
             <tr><td><code>weft help</code> / <code>weft --help</code> / <code>weft -h</code></td><td>Show the installed CLI's complete usage without opening the dashboard.</td></tr>
           </tbody></table>
         </div>
-        <p class="note">Use <a href="#updates">update</a> for new code and <a href="#recovery">pairing recovery</a> for a new phone. A clean installation is not routine maintenance.</p>
+        <p class="note">Use <a href="#updates">update</a> for new code and <a href="#recovery">pairing recovery</a> for a new phone. A reset is not routine maintenance.</p>
       </section>
 
       <section id="transports" aria-labelledby="transports-title">
@@ -412,12 +411,12 @@ weft update</code></pre></div>
           </tbody></table>
         </div>
         <h3 id="supabase"><a class="heading-link" href="#supabase">Use the configured Supabase relay</a></h3>
-        <p><code>weft set-transport supabase</code> selects the connection details already saved by the installer. It does not create a Supabase project or replace a custom project's settings with hosted defaults.</p>
-        <p>The transport choice lives in <code>~/.weft/weft.config.json</code>; the URL and client-safe anon key live in <code>~/.weft/supabase.json</code>. These are separate from installed code. The transport is not configured through a project <code>.env</code> file.</p>
+        <p><code>weft connection supabase</code> selects the connection details already saved by the installer. It does not create a Supabase project or replace a custom project's settings with hosted defaults.</p>
+        <p>The connection choice lives in <code>~/.weft/weft.config.json</code>; the URL and client-safe anon key live in <code>~/.weft/supabase.json</code>. These are separate from installed code. The connection is not configured through a project <code>.env</code> file.</p>
         <h3 id="devtunnel"><a class="heading-link" href="#devtunnel">Use Microsoft Dev Tunnel</a></h3>
-        <div class="code-example"><div class="code-label">Laptop terminal &middot; devtunnel CLI required</div><pre tabindex="0" role="region" aria-label="Start with a dev tunnel"><code>weft set-transport devtunnel
-weft start</code></pre></div>
-        <p>Station runs the relay itself and supervises <code>devtunnel host</code>. <code>weft start</code> signs you in first when needed. Station reuses the saved tunnel so its URL survives restarts, rechecks after sleep and network changes, and restarts the host when the public URL stops answering while the internet works. There is no separate relay command.</p>
+        <div class="code-example"><div class="code-label">Laptop terminal &middot; devtunnel CLI required</div><pre tabindex="0" role="region" aria-label="Start with a dev tunnel"><code>weft connection devtunnel
+weft on</code></pre></div>
+        <p>Station runs the relay itself and supervises <code>devtunnel host</code>. <code>weft on</code> signs you in first when needed. Station reuses the saved tunnel so its URL survives restarts, rechecks after sleep and network changes, and restarts the host when the public URL stops answering while the internet works. There is no separate relay command.</p>
         <p>When Station reports <strong>Sign-in required</strong>, run <code>weft signin</code>. When the tunnel had to be recreated, the phone shows <strong>scan a new QR</strong>: run <code>weft pair</code> and scan its QR with the paired phone; it keeps its pairing.</p>
         <p><code>weft status</code> and Control Center show the public URL and state.</p>
         <h3 id="self-hosting"><a class="heading-link" href="#self-hosting">Use your own Supabase project</a></h3>
@@ -425,14 +424,14 @@ weft start</code></pre></div>
           <li>Create a Supabase project with Realtime Authorization enabled.</li>
           <li>Apply the repository's <a href="https://github.com/aasis21/weft/tree/main/supabase/migrations">Realtime RLS migrations</a>. Private joins fail without these policies.</li>
           <li>Set quotas and rate limits. The policy gates the <code>private:weft:*</code> namespace, not individual users or channels.</li>
-          <li>Write your project details to <code>~/.weft/supabase.json</code>, then choose <code>weft set-transport supabase</code>.</li>
+          <li>Write your project details to <code>~/.weft/supabase.json</code>, then choose <code>weft connection supabase</code>.</li>
         </ol>
         <div class="code-example"><div class="code-label">~/.weft/supabase.json &middot; replace the placeholders</div><pre tabindex="0" role="region" aria-label="Supabase configuration example"><code>{
   "url": "https://YOUR_PROJECT.supabase.co",
   "anonKey": "YOUR_CLIENT_SAFE_ANON_KEY"
 }</code></pre></div>
         <div class="callout warning"><p><strong>Never use a service-role key.</strong> The phone receives these connection details in the QR. Use only a client-safe anon/publishable key, apply RLS, and keep private credentials out of source control.</p></div>
-        <p>After changing relay settings, <code>weft set-transport</code> restarts Station; pair the phone again with <code>weft start --new-device</code> so it learns the new connection details. Relay selection does not remove the need to protect both endpoints.</p>
+        <p>After changing relay settings, <code>weft connection</code> restarts Station; run <code>weft pair</code> and scan its QR with the paired phone so it learns the new connection details. Relay selection does not remove the need to protect both endpoints.</p>
         <p class="source-link">Read the <a href="https://github.com/aasis21/weft/blob/main/docs/hosting.md">hosting guide</a> and <a href="https://github.com/aasis21/weft/blob/main/supabase/README.md">Supabase operator instructions</a> on GitHub.</p>
       </section>
 

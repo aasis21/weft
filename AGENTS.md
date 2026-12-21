@@ -115,10 +115,13 @@ weft update --check
 weft update
 ```
 
-`weft update` restarts a running Station on the new version and asks open Copilot sessions
-to reload Weft once idle; restart any session that does not. A fresh installation and QR
-re-pairing are not required (except once when upgrading from 0.2.x to 0.3.0): the updater
-preserves transport configuration, the phone access policy, logs, and persistent pairing
+`weft update` places the new code, then runs the new CLI's `__after-update <version>`: it
+restarts a running Station on the new version, migrates renamed settings in
+`~/.weft/weft.config.json` and asks open Copilot sessions to reload Weft once idle; restart
+any session that does not. Updaters from 0.3.2 and earlier run `<new weft.mjs> start` with
+`WEFT_START_REASON=update` instead; the CLI accepts that hidden `start` only for this. A
+fresh installation and QR re-pairing are not required (except once when upgrading from 0.2.x
+to 0.3.0): the updater preserves the connection configuration, the phone access policy, logs, and persistent pairing
 material under `~/.weft/`.
 
 The hosted PWA updates through the browser. Close and reopen the installed PWA after a

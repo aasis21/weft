@@ -25,7 +25,7 @@ The reference public instance is provisioned and the migration applied + verifie
 | Postgres | 17 |
 | Auth | publishable/anon key (public by design); set via env, never committed |
 
-Credentials are configured via `weft set-transport supabase --url <url> --anon-key <key>`
+The installer seeds the credentials; `weft connection supabase` selects this relay
 (pointer at `~/.weft/weft.config.json`; creds at `~/.weft/supabase.json`; no env var / `.env`
 for the extension). The mobile app needs no separate wiring — it reads the URL + anon key
 straight from the pairing QR the extension stamps. The publishable key is safe to embed in

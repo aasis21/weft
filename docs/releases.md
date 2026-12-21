@@ -54,8 +54,8 @@ idle. Restart any session that does not (for example one still on 0.2.x).
 Updating from 0.2.x to 0.3.0 needs one new pairing: 0.3.0 is not compatible with 0.2.x on
 either end. Update the phone too, then scan Station's QR again.
 
-An ordinary update does not require fresh pairing. Do not use `weft clean-install`
-to update: that command deletes configuration and pairing data as well as code.
+An ordinary update does not require fresh pairing. Do not use `weft reset`
+to update: that command deletes settings and pairing data as well as code.
 
 ## Compatibility check
 

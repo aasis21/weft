@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { weftHome } from "./weftHome.mjs";
 import { isDiagnosticLoggingEnabled } from "./transportConfig.mjs";
 
-// Persistent, append-only diagnostic log for the Weft Device Station (`weft start`). Terminal
+// Persistent, append-only diagnostic log for the Weft Device Station (`weft on`). Terminal
 // output is ephemeral — when the station process dies (e.g. the "unsettled top-level await" exit
 // this file was born to help diagnose) the only record is scrollback. This writes a timestamped,
 // rotating log to ~/.weft/station.log so connects, disconnects, every heartbeat, incoming phone
@@ -16,7 +16,7 @@ import { isDiagnosticLoggingEnabled } from "./transportConfig.mjs";
 
 const LOG_FILE = "station.log";
 const ROTATED_FILE = "station.log.1";
-// Rotate at ~1 MB, keeping exactly one backup (station.log.1). A `weft start` station logs a few
+// Rotate at ~1 MB, keeping exactly one backup (station.log.1). A running station logs a few
 // lines a minute (a heartbeat every 120s + occasional phone events), so 1 MB holds a long run
 // while capping worst-case disk use at ~2 MB total.
 const MAX_BYTES = 1_000_000;
@@ -45,7 +45,7 @@ export function stationLogPath({ baseDir } = {}) {
 
 /**
  * Turn on station logging for THIS process and write an opening marker. Called once, early, by
- * the `weft start` station. Safe to call more than once (only the first takes effect).
+ * the station. Safe to call more than once (only the first takes effect).
  */
 export function enableStationLog({ baseDir } = {}) {
   if (enabled) return stationLogPath({ baseDir });

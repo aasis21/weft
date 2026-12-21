@@ -3,10 +3,12 @@
 //
 // Windows: one Task Scheduler task `Weft-station-<hash>` per user and Weft home, running a hidden
 // PowerShell supervisor that runs the Node worker (`weft __background-worker station <home>`).
-// The task has a sign-in trigger (unless `weft start --no-autostart`), RestartCount 999,
+// The task has a sign-in trigger and a 5-minute self-start trigger (`weft on`), RestartCount 999,
 // no time limit and IgnoreNew. The supervisor restarts the worker after ANY exit unless the stop
-// marker exists, with jittered backoff from 1 s to 30 s that resets after a 60 s healthy run.
-// `weft start` replaces a task or worker from another installation or version instead of
+// marker exists, with jittered backoff from 1 s to 30 s that resets after a 60 s healthy run. It
+// records itself in station-supervisor.json and exits when its console host is gone, and every stop
+// or replacing start ends this home's supervisors too, because Stop-ScheduledTask ends only conhost.
+// `weft on` replaces a task or worker from another installation or version instead of
 // refusing, and removes the 0.2 relay task `Weft-relay-<hash>` and that home's relay processes.
 // macOS (best effort): a LaunchAgent ~/Library/LaunchAgents/dev.weft.station.plist with RunAtLoad
 // and KeepAlive { SuccessfulExit = false }. Linux: a detached Node supervisor, no autostart.
@@ -41,6 +43,9 @@ const WORKER_ARGUMENTS = ["__background-worker", "station"];
 // The 0.2 relay worker carries its Weft home on the command line; its relay server, watchdog and
 // devtunnel host are found as its children, so another home's relay is never touched.
 const LEGACY_RELAY_WORKER_MARKER = "__background-worker relay";
+// Lines every Windows supervisor script (0.3.0 on) contains; together they identify one home's supervisor.
+const SUPERVISOR_WORKER_MARKER = `& $nodeExecutable $weftCli '${WORKER_ARGUMENTS[0]}' '${WORKER_ARGUMENTS[1]}' $weftHome`;
+const SUPERVISOR_HOME_MARKER = (home) => `$weftHome=${powerShellLiteral(home)}`;
 
 function homeHash(baseDir, platform) {
   const resolvedHome = resolve(baseDir);
@@ -97,23 +102,43 @@ export function stationSupervisorScript({ baseDir = weftHome(), cliPath, nodePat
   return `$ErrorActionPreference='Stop'
 $nodeExecutable=${powerShellLiteral(nodePath)}
 $weftCli=${powerShellLiteral(resolve(cliPath))}
-$weftHome=${powerShellLiteral(home)}
+${SUPERVISOR_HOME_MARKER(home)}
 $stopMarkerPath=${powerShellLiteral(win32.join(home, STATION_STOP_MARKER_FILE))}
 $restartStatePath=${powerShellLiteral(win32.join(home, STATION_RESTARTS_FILE))}
+$supervisorRecordPath=${powerShellLiteral(win32.join(home, STATION_SUPERVISOR_FILE))}
 $delayInitialMs=${Number(timing.restartDelayInitialMs)}
 $delayMaxMs=${Number(timing.restartDelayMaxMs)}
 $healthyRunSeconds=${Number(timing.healthyRunMs) / 1000}
 $baseDelayMs=0
 $restarts=0
+# Record this supervisor so weft off and weft on can end it even when Task Scheduler no longer tracks it.
+try {
+  $supervisorRecord=@{ pid=$PID; processStartedAt=[string](Get-Process -Id $PID).StartTime.ToFileTimeUtc() } | ConvertTo-Json -Compress
+  [IO.File]::WriteAllText("$supervisorRecordPath.tmp",$supervisorRecord)
+  Move-Item -LiteralPath "$supervisorRecordPath.tmp" -Destination $supervisorRecordPath -Force
+} catch { }
+# Exit once the console host that started this supervisor is gone. Stop-ScheduledTask ends only that
+# root process; an orphaned supervisor's workers then fail at once (0xC0000142) and it would loop forever.
+$consoleHostId=$null
+try {
+  $consoleHostId=[int](Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentProcessId
+  $consoleHostStartedAt=(Get-Process -Id $consoleHostId).StartTime.ToFileTimeUtc()
+} catch { $consoleHostId=$null }
+function Test-ConsoleHostGone {
+  if ($null -eq $consoleHostId) { return $false }
+  try { return (Get-Process -Id $consoleHostId -ErrorAction Stop).StartTime.ToFileTimeUtc() -ne $consoleHostStartedAt } catch { return $true }
+}
 while ($true) {
   if (Test-Path -LiteralPath $stopMarkerPath) { exit 0 }
+  if (Test-ConsoleHostGone) { exit 0 }
   $workerStartedAt=[DateTime]::UtcNow
   $ErrorActionPreference='Continue'
   $global:LASTEXITCODE=1
-  & $nodeExecutable $weftCli '${WORKER_ARGUMENTS[0]}' '${WORKER_ARGUMENTS[1]}' $weftHome > $null 2> $null
+  ${SUPERVISOR_WORKER_MARKER} > $null 2> $null
   $workerExitCode=$LASTEXITCODE
   $ErrorActionPreference='Stop'
   if (Test-Path -LiteralPath $stopMarkerPath) { exit 0 }
+  if (Test-ConsoleHostGone) { exit 0 }
   $workerRunSeconds=([DateTime]::UtcNow-$workerStartedAt).TotalSeconds
   if ($baseDelayMs -le 0 -or $workerRunSeconds -ge $healthyRunSeconds) { $baseDelayMs=$delayInitialMs }
   else { $baseDelayMs=[Math]::Min($delayMaxMs,$baseDelayMs*2) }
@@ -146,6 +171,9 @@ $taskName=${powerShellLiteral(taskName)}
 $legacyRelayTaskName=${powerShellLiteral(legacyTaskName)}
 $weftHome=${powerShellLiteral(home)}
 $stopMarkerPath=${powerShellLiteral(win32.join(home, STATION_STOP_MARKER_FILE))}
+$supervisorRecordPath=${powerShellLiteral(win32.join(home, STATION_SUPERVISOR_FILE))}
+$supervisorHomeMarker=${powerShellLiteral(SUPERVISOR_HOME_MARKER(home))}
+$supervisorWorkerMarker=${powerShellLiteral(SUPERVISOR_WORKER_MARKER)}
 $currentUserSid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 function Get-WeftTask([string]$name) {
   $task=Get-ScheduledTask -TaskPath '\\' | Where-Object { $_.TaskName -eq $name }
@@ -171,17 +199,10 @@ function Wait-TaskStopped([string]$name) {
   } while ([DateTime]::UtcNow -lt $deadline)
   throw "Task $name did not stop."
 }
-# Ends Weft Node processes (and their children, such as devtunnel host) that a stopped task left behind.
-function Stop-WeftProcesses([string[]]$markers, [bool]$requireHome) {
-  $all=@(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine)
-  $homeText=$weftHome.ToLowerInvariant()
-  $targets=@($all | Where-Object {
-    $commandLine=([string]$_.CommandLine).ToLowerInvariant()
-    $_.ProcessId -ne $PID -and $_.Name -eq 'node.exe' -and (-not $requireHome -or $commandLine.Contains($homeText)) -and
-      @($markers | Where-Object { $commandLine.Contains($_.ToLowerInvariant()) }).Count -gt 0
-  } | ForEach-Object { $_.ProcessId })
+# Ends the given processes and every descendant.
+function Stop-ProcessTrees($all, [int[]]$roots) {
   $pending=[System.Collections.Generic.List[int]]::new()
-  foreach ($target in $targets) { $pending.Add([int]$target) }
+  foreach ($root in $roots) { if (-not $pending.Contains($root)) { $pending.Add($root) } }
   $index=0
   while ($index -lt $pending.Count) {
     foreach ($child in @($all | Where-Object { $_.ParentProcessId -eq $pending[$index] })) {
@@ -190,7 +211,44 @@ function Stop-WeftProcesses([string[]]$markers, [bool]$requireHome) {
     $index++
   }
   foreach ($processId in $pending) { Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue }
+}
+# Ends Weft Node processes (and their children, such as devtunnel host) that a stopped task left behind.
+function Stop-WeftProcesses([string[]]$markers, [bool]$requireHome) {
+  $all=@(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine)
+  $homeText=$weftHome.ToLowerInvariant()
+  $targets=@($all | Where-Object {
+    $commandLine=([string]$_.CommandLine).ToLowerInvariant()
+    $_.ProcessId -ne $PID -and $_.Name -eq 'node.exe' -and (-not $requireHome -or $commandLine.Contains($homeText)) -and
+      @($markers | Where-Object { $commandLine.Contains($_.ToLowerInvariant()) }).Count -gt 0
+  } | ForEach-Object { [int]$_.ProcessId })
+  Stop-ProcessTrees $all $targets
   return $targets.Count
+}
+# Ends this home's Station supervisors and their process trees. Stop-ScheduledTask ends only the task's
+# root process (the headless conhost), so a supervisor could outlive it. Two ways to find one: the record
+# the supervisor writes (only while that PID is still the same powershell.exe, by start time), and any
+# PowerShell or console host whose encoded command decodes to a supervisor for exactly this home, which
+# also catches orphans of earlier versions. Nothing else is touched.
+function Stop-WeftSupervisors {
+  $all=@(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,CommandLine)
+  $roots=[System.Collections.Generic.List[int]]::new()
+  try {
+    $record=Get-Content -LiteralPath $supervisorRecordPath -Raw | ConvertFrom-Json
+    $recorded=Get-Process -Id ([int]$record.pid) -ErrorAction Stop
+    if ($recorded.ProcessName -eq 'powershell' -and [string]$recorded.StartTime.ToFileTimeUtc() -eq [string]$record.processStartedAt) { $roots.Add([int]$recorded.Id) }
+  } catch { }
+  $homeText=$supervisorHomeMarker.ToLowerInvariant()
+  foreach ($process in $all) {
+    if ($process.ProcessId -eq $PID -or @('powershell.exe','conhost.exe') -notcontains $process.Name) { continue }
+    if (-not ([string]$process.CommandLine -match '-EncodedCommand\\s+([A-Za-z0-9+/=]+)')) { continue }
+    try { $decoded=[Text.Encoding]::Unicode.GetString([Convert]::FromBase64String($Matches[1])) } catch { continue }
+    if ($decoded.Contains($supervisorWorkerMarker) -and $decoded.ToLowerInvariant().Contains($homeText) -and -not $roots.Contains([int]$process.ProcessId)) {
+      $roots.Add([int]$process.ProcessId)
+    }
+  }
+  Stop-ProcessTrees $all $roots.ToArray()
+  if (Test-Path -LiteralPath $supervisorRecordPath) { Remove-Item -LiteralPath $supervisorRecordPath -Force -ErrorAction SilentlyContinue }
+  return $roots.Count
 }
 function Remove-LegacyRelayTask {
   $legacy=Get-WeftTask $legacyRelayTaskName
@@ -221,9 +279,10 @@ if ($existingTask) {
 $existingTask=Get-WeftTask $taskName
 $wasRunning=[bool]($existingTask -and [string]$existingTask.State -eq 'Running')
 if ($wasRunning) { Stop-ScheduledTask -TaskName $taskName -TaskPath '\\'; Wait-TaskStopped $taskName }
+$straySupervisors=Stop-WeftSupervisors
 $strayWorkers=Stop-WeftProcesses @(${powerShellLiteral(WORKER_ARGUMENTS.join(" "))}) $true
 $legacyRelayRemoved=Remove-LegacyRelayTask
-@{state='Stopped'; taskName=$taskName; wasRunning=($wasRunning -or $strayWorkers -gt 0); legacyRelayRemoved=$legacyRelayRemoved} | ConvertTo-Json -Compress`;
+@{state='Stopped'; taskName=$taskName; wasRunning=($wasRunning -or $straySupervisors -gt 0 -or $strayWorkers -gt 0); legacyRelayRemoved=$legacyRelayRemoved} | ConvertTo-Json -Compress`;
   }
   // A headless conhost owns the supervisor's console, so Windows Terminal (the default console host on
   // Windows 11) never adopts it and closing a terminal window cannot send it Ctrl+C or close events.
@@ -253,6 +312,7 @@ if ($definitionMatches -and [string]$existingTask.State -eq 'Running') {
     Wait-TaskStopped $taskName
     $outcome='restarted'
   }
+  if ((Stop-WeftSupervisors) -gt 0) { $outcome='restarted' }
   if ((Stop-WeftProcesses @(${powerShellLiteral(WORKER_ARGUMENTS.join(" "))}) $true) -gt 0) { $outcome='restarted' }
   foreach ($previousRunFile in @(${powerShellLiteral(win32.join(home, STATION_RESTARTS_FILE))}, ${powerShellLiteral(win32.join(home, STATION_FAILURE_FILE))})) {
     if (Test-Path -LiteralPath $previousRunFile) { Remove-Item -LiteralPath $previousRunFile -Force }
@@ -442,12 +502,12 @@ export async function stationServiceOperation(operation, options = {}, {
   return runDetachedOperation(operation, normalized, detached);
 }
 
-/** `weft start`: install or repair the service definition, then run Station. */
+/** `weft on`: install or repair the service definition, then run Station. */
 export function startStation(options, dependencies) {
   return stationServiceOperation("start", options, dependencies);
 }
 
-/** `weft stop`: set the stop marker and end Station (it stays stopped across sign-in). */
+/** `weft off`: set the stop marker and end Station (it stays off across sign-in). */
 export function stopStation(options, dependencies) {
   return stationServiceOperation("stop", options, dependencies);
 }

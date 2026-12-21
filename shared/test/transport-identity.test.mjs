@@ -1,5 +1,5 @@
 // transportIdentity renders a stable, display-friendly identity for a transport descriptor —
-// the SAME string is shown on the `weft start` banner and the phone's device comms identifiers,
+// the SAME string is shown on the `weft run` banner and the phone's device comms identifiers,
 // so a user can eyeball-confirm both ends share one relay.
 
 import { test } from "node:test";

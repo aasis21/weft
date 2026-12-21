@@ -64,9 +64,8 @@ session state, not replayed as historical actions.
 
 Station runs with the signed-in user's existing permissions: on Windows as a Task
 Scheduler task that starts at sign-in, on macOS as a LaunchAgent, and on Linux as a
-detached process started by `weft start`. It restarts after a crash. `weft start
---no-autostart` registers it without the sign-in trigger, and `weft stop` stops it until
-the next `weft start`.
+detached process started by `weft on`. It restarts after a crash, and `weft off` stops it
+until the next `weft on`.
 
 **What leaves the laptop.** Only Station connects to the relay. It sends the paired phone,
 over the encrypted channel: Station's version, device name and status; the list of shown
@@ -155,7 +154,7 @@ into its local session data.
 - Remove individual sessions to delete their cached phone transcripts.
 - Clear the app's browser/site data to delete PWA-local data.
 - Remove `~/.weft/` to delete laptop-side configuration and persistent pairing material.
-- Run `weft start --new-device` if a QR or the paired phone may be compromised.
+- Run `weft pair --new-phone` if a QR or the paired phone may be compromised.
 - Choose which sessions, folders, files and controls the phone may use under Control Center →
   Phone access; `/weft hide` hides one session.
 - Use Clipboard only when you intend the paired phone to read or replace the laptop's
@@ -202,7 +201,7 @@ or always-running tray process of its own.
 
 `diagnostics.enabled` in `~/.weft/weft.config.json` is a per-laptop setting, on by
 default for compatibility. Change it in Control Center Settings or with
-`weft set-logging on|off`; `weft show-logging` reports it. Station, Control Center
+`weft logs on|off`; `weft logs` reports it. Station, Control Center
 management and Weft session writers check it on each write. Turning it off stops new
 Weft diagnostic writes; it does
 not delete existing files, affect Copilot's own history, or clear the phone's
@@ -240,5 +239,5 @@ Linux restart loops write `station-restarts.json`: restart count, exit code, tim
 and run length. When local diagnostics are on, a Station that exits on a fatal error
 first writes `station-failure.json`. It holds only the latest error's name, code, first
 message line (addresses and credential-like values redacted) and source file name and
-line, with no stack trace or folder path. `weft start` deletes both files when it (re)starts
+line, with no stack trace or folder path. `weft on` deletes both files when it (re)starts
 Station on Windows and macOS. Weft never uploads them.

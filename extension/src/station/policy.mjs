@@ -14,7 +14,8 @@
 //   }
 //
 // The first load migrates the 0.2 settings once (projects.json, files.*, terminal.enabled,
-// launch.defaultPermissionMode) and removes them.
+// launch.defaultPermissionMode) and removes them. migrateWeftConfig (Station start, after an
+// update) also renames the 0.3.2 launch mode "default" to "ask" and drops the 0.2 pairing mode.
 import { readFileSync, rmSync, watch } from "node:fs";
 import { lstat, realpath } from "node:fs/promises";
 import { execFile } from "node:child_process";
@@ -30,7 +31,10 @@ const LEGACY_PROJECTS_FILE = "projects.json";
 const MAX_FOLDERS = 64;
 const MAX_SESSION_LIST = 500;
 const MAX_EXCLUDE = 64;
-const LAUNCH_MODES = Object.freeze(["allow-all", "default"]);
+const LAUNCH_MODES = Object.freeze(["allow-all", "ask"]);
+// Weft 0.3.2 and earlier called "ask" "default"; loading reads it as "ask" until migrateWeftConfig rewrites it.
+const LEGACY_ASK_MODE = "default";
+const LEGACY_CONFIG_KEYS = Object.freeze(["files", "terminal", "launch", "pairing"]);
 const exec = promisify(execFile);
 
 export const DEFAULT_PHONE_ACCESS = Object.freeze({
@@ -214,8 +218,9 @@ export function normalizePhoneAccess(value, { strict = false, platform = process
     else problem("Use root-relative exclude patterns with /, *, ? and whole-segment ** only.");
   }
   if (input.terminal !== undefined && typeof input.terminal !== "boolean") problem("terminal must be true or false.");
-  if (input.launchPermissionMode !== undefined && !LAUNCH_MODES.includes(input.launchPermissionMode)) {
-    problem('launchPermissionMode must be "allow-all" or "default".');
+  const launchPermissionMode = !strict && input.launchPermissionMode === LEGACY_ASK_MODE ? "ask" : input.launchPermissionMode;
+  if (launchPermissionMode !== undefined && !LAUNCH_MODES.includes(launchPermissionMode)) {
+    problem('launchPermissionMode must be "allow-all" or "ask".');
   }
   if (input.sessionsOutside !== undefined && input.sessionsOutside !== "hidden") problem('sessionsOutside must be "hidden".');
   const pinned = sessionIds(input.pinned, "pinned");
@@ -227,7 +232,7 @@ export function normalizePhoneAccess(value, { strict = false, platform = process
     hidden,
     exclude,
     terminal: input.terminal !== false,
-    launchPermissionMode: LAUNCH_MODES.includes(input.launchPermissionMode) ? input.launchPermissionMode : DEFAULT_PHONE_ACCESS.launchPermissionMode,
+    launchPermissionMode: LAUNCH_MODES.includes(launchPermissionMode) ? launchPermissionMode : DEFAULT_PHONE_ACCESS.launchPermissionMode,
   };
 }
 
@@ -288,7 +293,7 @@ export function migrateLegacyPhoneAccess(config = {}, legacyProjects = [], { pla
   }
   const terminal = config.terminal && typeof config.terminal === "object" && typeof config.terminal.enabled === "boolean"
     ? config.terminal.enabled : true;
-  const mode = config.launch?.defaultPermissionMode;
+  const mode = config.launch?.defaultPermissionMode === LEGACY_ASK_MODE ? "ask" : config.launch?.defaultPermissionMode;
   return normalizePhoneAccess({
     folders: [...folders.values()],
     exclude: Array.isArray(files?.exclude) ? files.exclude : [],
@@ -312,9 +317,7 @@ export function loadPhoneAccess({ baseDir, platform = process.platform } = {}) {
   if (config.phoneAccess !== undefined) return normalizePhoneAccess(config.phoneAccess, { platform });
   const phoneAccess = migrateLegacyPhoneAccess(config, readLegacyProjects(baseDir), { platform });
   const next = { ...config, phoneAccess };
-  delete next.files;
-  delete next.terminal;
-  delete next.launch;
+  for (const key of LEGACY_CONFIG_KEYS) delete next[key];
   try {
     writeConfig(next, baseDir);
     rmSync(join(weftHome(baseDir), LEGACY_PROJECTS_FILE), { force: true });
@@ -322,6 +325,24 @@ export function loadPhoneAccess({ baseDir, platform = process.platform } = {}) {
     // Migration is retried on the next load; the migrated value still applies now.
   }
   return phoneAccess;
+}
+
+/**
+ * Bring ~/.weft/weft.config.json up to date in place: the 0.2 migration of loadPhoneAccess, the
+ * launch mode "default" renamed to "ask", and leftover 0.2 keys removed. Idempotent; runs at Station
+ * start and after `weft update`. Returns true when it rewrote the file.
+ */
+export function migrateWeftConfig({ baseDir, platform = process.platform } = {}) {
+  loadPhoneAccess({ baseDir, platform });
+  const config = readConfig(baseDir);
+  const access = config.phoneAccess;
+  const renameMode = access && typeof access === "object" && access.launchPermissionMode === LEGACY_ASK_MODE;
+  const leftovers = LEGACY_CONFIG_KEYS.filter((key) => key in config);
+  if (!renameMode && !leftovers.length) return false;
+  const next = { ...config, ...(renameMode ? { phoneAccess: { ...access, launchPermissionMode: "ask" } } : {}) };
+  for (const key of leftovers) delete next[key];
+  writeConfig(next, baseDir);
+  return true;
 }
 
 /** Validate and persist phoneAccess (Control Center, `/weft show|hide`). Returns the saved value. */

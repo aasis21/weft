@@ -149,7 +149,7 @@ export function stationHello({ appVersion = null, activeSessionId = null, foregr
  * @param {object[]} body.sessions - SessionSummary[]
  * @param {object[]} body.folders - FolderSummary[]
  * @param {string[]} body.capabilities
- * @param {string} body.launchPermissionMode
+ * @param {"ask" | "allow-all"} body.launchPermissionMode
  */
 export function stationSnapshot({
   stationVersion, deviceName, status, sessions = [], folders = [], capabilities = [], launchPermissionMode = "allow-all",

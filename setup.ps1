@@ -19,36 +19,36 @@ try {
     --skill (Join-Path $root "skill\weft-how-to-use\SKILL.md")
   if ($LASTEXITCODE -ne 0) { throw "weft install failed (exit $LASTEXITCODE)" }
 
-  # Transport is configured once, in a single file: ~/.weft/weft.config.json (via `weft
-  # set-transport`) — never via .env / env vars, so re-running this script never overwrites it.
+  # The connection is configured once, in a single file: ~/.weft/weft.config.json (via `weft
+  # connection`) — never via .env / env vars, so re-running this script never overwrites it.
   $weftConfig = Join-Path $env:USERPROFILE ".weft\weft.config.json"
   if (Test-Path $weftConfig) {
-    Write-Host "Existing transport config found at $weftConfig — left untouched." -ForegroundColor Green
+    Write-Host "Existing connection config found at $weftConfig — left untouched." -ForegroundColor Green
   } else {
-    Write-Host "No transport configured yet. Run:" -ForegroundColor Yellow
-    Write-Host "  weft set-transport supabase --url <url> --anon-key <key>" -ForegroundColor Yellow
-    Write-Host "(or 'weft set-transport devtunnel' for a self-hosted relay, no cloud account)." -ForegroundColor Yellow
+    Write-Host "No connection configured yet. Run:" -ForegroundColor Yellow
+    Write-Host "  weft connection supabase   (credentials in ~/.weft/supabase.json)" -ForegroundColor Yellow
+    Write-Host "(or 'weft connection devtunnel' for a self-hosted relay, no cloud account)." -ForegroundColor Yellow
   }
 
-  # Remote "spawn a session" requests from the phone need a default project/folder to open. If
-  # none is registered yet, ask once — leave blank to use the home directory (~). Re-running this
-  # script never touches an existing default (weft.mjs's addProject only creates/updates by name).
+  # Remote "spawn a session" requests from the phone need a default folder to open. If none is
+  # shared yet, ask once — leave blank to use the home directory (~). Re-running this script never
+  # touches an existing default.
   $weftBin = Join-Path $root "extension\bin\weft.mjs"
   $existingDefault = $null
   try {
-    $existingDefault = (node $weftBin list-projects 2>$null | Select-String "\(default\)")
+    $existingDefault = (node $weftBin access 2>$null | Select-String "\(default\)")
   } catch {
     # best-effort; treat failures as "no default yet"
   }
   if (-not $existingDefault) {
     $answer = Read-Host "Default folder for remote sessions started from the Weft app (blank = home directory, $HOME)"
     $folder = if ([string]::IsNullOrWhiteSpace($answer)) { $HOME } else { $answer }
-    node $weftBin add-project home "$folder" --default
+    node $weftBin access add "$folder" --name home --default --no-files
   } else {
-    Write-Host "Default remote-session project already set — left untouched." -ForegroundColor Green
+    Write-Host "Default remote-session folder already set — left untouched." -ForegroundColor Green
   }
 
-  Write-Host "`nDone. Start 'copilot' in any repo; Weft prints a pairing QR (or run /weft). Scan it from the Weft app." -ForegroundColor Cyan
+  Write-Host "`nDone. Start 'copilot' in any repo; run 'weft on' for the pairing QR and scan it from the Weft app." -ForegroundColor Cyan
 } finally {
   Pop-Location
 }

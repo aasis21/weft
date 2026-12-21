@@ -443,6 +443,13 @@ test("start launches Copilot in an allowed folder and binds the launch token to 
   const denied = await waitFor(() => phone.frames(STATION_FRAME.DENIED).find((frame) => frame.requestId === "r2"), "start denied");
   assert.equal(denied.reason, "folder-not-allowed");
   assert.equal(launches.length, 1);
+
+  // The phone can only narrow the approvals: "ask" (or any other explicit mode) asks, "allow-all" keeps the policy.
+  for (const [requestId, permissionMode, expected] of [["r3", "ask", "ask"], ["r4", "default", "ask"], ["r5", "allow-all", "allow-all"]]) {
+    await phone.channel.send(stationStart({ requestId, folder: h.folder, permissionMode }));
+    await waitFor(() => launches.length === Number(requestId.slice(1)) - 1, `launch ${requestId}`);
+    assert.equal(launches.at(-1).mode, expected, permissionMode);
+  }
 });
 
 test("resume launches a saved session from an allowed folder; resuming a connected session is a no-op", async () => {

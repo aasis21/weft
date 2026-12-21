@@ -461,7 +461,7 @@ export function createTerminalHost({
     const projects = await projectsApi.listProjects();
     const project = projects.find((entry) => entry.default === true || entry.isDefault === true);
     if (!project || (request.projectName !== undefined && request.projectName !== project.name)) {
-      throw new Error("Register and select a default project on the laptop with weft add-project and weft set-default.");
+      throw new Error("Share a default folder with the phone on the laptop: weft access add <path> --default.");
     }
     if (!existsSync(project.path) || !statSync(project.path).isDirectory()) throw new Error("The registered default workspace is unavailable on the laptop.");
     const terminal = {

@@ -11,7 +11,7 @@ Weft 0.3 pairs the phone with **Station**, the laptop's one background process, 
 individual Copilot sessions. There is no per-session QR, `/weft` pairing or session
 takeover any more.
 
-1. Run `weft start` (or open Control Center with `weft` and choose **Start Station**).
+1. Run `weft on` (or open Control Center with `weft` and choose **Start Station**).
    The first start prints a QR; `weft pair` or Control Center's **Pairing** page shows it
    again while no phone is paired.
 2. Scan it with the phone camera or the Weft app. The QR is a link to
@@ -34,17 +34,16 @@ pairings no longer work.
 One phone is trusted at a time. A claimed QR is not an invitation for another phone.
 
 - **New phone, new browser profile, or cleared app storage:** run
-  `weft start --new-device` (alias `--rotate-pairing`), or choose **Replace paired phone**
+  `weft pair --new-phone`, or choose **Replace paired phone**
   in Control Center. Station stops, gets a new identity, starts again and shows a fresh QR.
   The old phone can no longer connect. Transcripts deleted from phone storage are not
   restored.
-- **QR or phone may be exposed:** the same command. `weft rotate-pairing` only replaces the
-  stored identity; restart Station afterwards (`weft stop`, `weft start`) so it stops using
-  the old identity in memory, then scan the new QR.
+- **QR or phone may be exposed:** the same command. It restarts Station with the new
+  identity before it shows the QR, so the old keys stop working at once.
 - **Forgotten from the phone:** when the phone asks Station to forget it
   (`forget_device`), Station drops that trust and shows a new QR.
-- **New address (`needs-new-qr`, or a changed transport):** when Station had to create a new
-  Dev Tunnel, or you switched transport, the paired phone cannot find it. `weft pair` and
+- **New address (`needs-new-qr`, or a changed connection):** when Station had to create a new
+  Dev Tunnel, or you switched the connection (`weft connection`), the paired phone cannot find it. `weft pair` and
   Control Center → Pairing then show a QR with the new address even though a phone is trusted.
   Scan it with the paired phone: Station's gate accepts that phone's key, so it keeps its
   pairing, and Station clears `needs-new-qr` once the phone reconnects on the new address.

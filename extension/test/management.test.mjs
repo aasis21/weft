@@ -53,7 +53,7 @@ test("settings are validated, keep unrelated keys and detect concurrent edits", 
     { code: "settings-conflict" });
 });
 
-test("project commands edit the phone access folders and never touch the folder itself", async (t) => {
+test("folder actions edit the phone access folders by name or path and never touch the folder itself", async (t) => {
   const baseDir = await home(t);
   const one = join(baseDir, "one");
   const two = join(baseDir, "two");
@@ -61,18 +61,21 @@ test("project commands edit the phone access folders and never touch the folder 
   await mkdir(two);
   await writeFile(join(one, "saved.txt"), "source");
   const { manager } = managerFor(baseDir);
-  await manager.execute("project.add", { name: "one", path: one, makeDefault: true });
-  await manager.execute("project.add", { name: "two", path: two });
-  assert.deepEqual(manager.projects().map((project) => [project.name, project.default === true]), [["one", true], ["two", false]]);
-  await manager.execute("project.default", { name: "two" });
-  assert.equal(manager.projects().find((project) => project.default).name, "two");
-  assert.deepEqual(loadPhoneAccess({ baseDir }).folders.map((folder) => folder.start), [true, true]);
-  await assert.rejects(manager.execute("project.remove", { name: "two" }), /Confirm/);
-  await manager.execute("project.remove", { name: "two", confirmed: true });
-  assert.deepEqual(manager.projects().map((project) => project.name), ["one"]);
+  const added = await manager.execute("access.folder.add", { path: one, makeDefault: true }, { trustedCli: true });
+  assert.deepEqual([added.name, added.isDefault, added.start, added.files], ["one", true, true, true], "name defaults to the folder name; start and files on");
+  await assert.rejects(manager.execute("access.folder.add", { path: two, name: "Two" }), { code: "confirmation-required" }, "sharing files needs confirmation outside the CLI");
+  await manager.execute("access.folder.add", { path: two, name: "Two", start: false, files: false });
+  await assert.rejects(manager.execute("access.folder.add", { path: two, name: "one", files: false }), /already named one/);
+  assert.deepEqual(manager.startFolders().map((folder) => [folder.name, folder.isDefault]), [["one", true]]);
+  await manager.execute("access.folder.default", { folder: two });
+  assert.deepEqual(loadPhoneAccess({ baseDir }).folders.map((folder) => [folder.name, folder.default === true]), [["one", false], ["Two", true]]);
+  await assert.rejects(manager.execute("access.folder.remove", { folder: "Two" }), /Confirm/);
+  await manager.execute("access.folder.remove", { folder: "Two", confirmed: true });
+  assert.deepEqual(loadPhoneAccess({ baseDir }).folders.map((folder) => folder.name), ["one"]);
+  await assert.rejects(manager.execute("access.folder.default", { folder: "missing" }), { code: "unknown-folder" });
   assert.equal(await readFile(join(one, "saved.txt"), "utf8"), "source");
-  await assert.rejects(manager.execute("project.add", { name: "relative", path: "relative" }), /absolute/);
-  await assert.rejects(manager.execute("project.add", { name: "missing", path: join(baseDir, "missing") }), /not an existing directory/);
+  await assert.rejects(manager.execute("access.folder.add", { path: "relative" }), /absolute/);
+  await assert.rejects(manager.execute("access.folder.add", { path: join(baseDir, "missing") }, { trustedCli: true }), /not an existing directory/);
   await assert.rejects(manager.execute("shell", { command: "unsafe" }), /not supported/);
 });
 
@@ -81,7 +84,7 @@ test("saving phone access confirms wider access, rejects invalid policy and stal
   const folder = join(baseDir, "work");
   await mkdir(folder);
   const { manager } = managerFor(baseDir);
-  const base = { folders: [{ path: folder, start: true }], terminal: false, launchPermissionMode: "default" };
+  const base = { folders: [{ path: folder, start: true }], terminal: false, launchPermissionMode: "ask" };
   await manager.execute("access.save", { phoneAccess: base });
   for (const wider of [{ ...base, terminal: true }, { ...base, launchPermissionMode: "allow-all" }, { ...base, folders: [{ path: folder, start: true, files: true }] }]) {
     await assert.rejects(manager.execute("access.save", { phoneAccess: wider }), { code: "confirmation-required" });
@@ -170,6 +173,9 @@ test("Station lifecycle actions need a transport and confirmation for disruptive
   await manager.execute("station.restart", { confirmed: true });
   await manager.execute("station.stop", { confirmed: true });
   assert.deepEqual(calls, ["start", "stop", "start", "stop"]);
+  await assert.rejects(manager.execute("pairing.rotate", { confirmed: true }), { code: "invalid-action" });
+  await manager.execute("pairing.replace", { confirmed: true });
+  assert.deepEqual(calls.slice(4), ["stop", "start"], "a new phone gets a restarted Station, never a stale QR");
 });
 
 test("starting a session from Control Center launches Copilot in a start folder", async (t) => {
@@ -178,14 +184,17 @@ test("starting a session from Control Center launches Copilot in a start folder"
   await mkdir(folder);
   const launches = [];
   const { manager } = managerFor(baseDir, { launchSession: async (options) => { launches.push(options); return { ok: true }; } });
-  await manager.execute("project.add", { name: "work", path: folder });
-  await assert.rejects(manager.execute("session.start", { projectName: "work", mode: "allow-all" }), { code: "confirmation-required" });
-  await manager.execute("session.start", { projectName: "work", name: "Fix", mode: "allow-all", confirmed: true });
+  await manager.execute("access.folder.add", { path: folder, files: false });
+  await assert.rejects(manager.execute("session.start", { folderName: "work", mode: "allow-all" }), { code: "confirmation-required" });
+  await assert.rejects(manager.execute("session.start", { folderName: "work", mode: "default" }), { code: "invalid-input" });
+  await manager.execute("session.start", { folderName: "work", name: "Fix", mode: "allow-all", confirmed: true });
   assert.equal(launches[0].cwd, folder);
   assert.equal(launches[0].name, "Fix");
   assert.equal(launches[0].mode, "allow-all");
   assert.match(launches[0].launchToken, /^[A-Za-z0-9_-]{32}$/);
-  await assert.rejects(manager.execute("session.start", { projectName: "other" }), { code: "unknown-project" });
+  await manager.execute("session.start", { folderName: "work" });
+  assert.equal(launches[1].mode, "ask");
+  await assert.rejects(manager.execute("session.start", { folderName: "other" }), { code: "unknown-folder" });
 });
 
 test("interrupted management ownership is explicit and is not automatically deleted", async (t) => {

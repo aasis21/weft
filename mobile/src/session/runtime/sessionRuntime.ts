@@ -558,7 +558,7 @@ export class SessionRuntime {
           folders: frame.folders,
           capabilities: frame.capabilities,
           deviceName: frame.deviceName || null,
-          defaultPermissionMode: frame.launchPermissionMode === 'allow-all' ? 'allow-all' : 'default',
+          defaultPermissionMode: frame.launchPermissionMode === 'allow-all' ? 'allow-all' : 'ask',
           stationVersion: frame.stationVersion || null,
           stationStatus: status,
           receivedAt: this.clock(),

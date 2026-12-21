@@ -19,6 +19,7 @@ import {
   loadFileSharingPolicy,
   loadPhoneAccess,
   migrateLegacyPhoneAccess,
+  migrateWeftConfig,
   normalizePhoneAccess,
   savePhoneAccess,
   setSessionVisibility,
@@ -102,13 +103,30 @@ test("0.2 settings migrate once into phoneAccess and the old keys are removed", 
   ]);
   assert.deepEqual(policy.exclude, ["**/secrets/**"]);
   assert.equal(policy.terminal, false);
-  assert.equal(policy.launchPermissionMode, "default");
+  assert.equal(policy.launchPermissionMode, "ask");
   const saved = JSON.parse(readFileSync(configFile(), "utf8"));
   assert.deepEqual(Object.keys(saved).sort(), ["deviceName", "phoneAccess", "transport"]);
   assert.equal(existsSync(join(home, "projects.json")), false);
   // Later loads read phoneAccess and never migrate again.
   writeFileSync(join(home, "projects.json"), JSON.stringify({ projects: [{ name: "Late", path: join(home, "late") }] }));
   assert.equal(loadPhoneAccess({ baseDir: home }).folders.length, 3);
+});
+
+test("migrateWeftConfig renames the 0.3.2 launch mode default to ask and drops 0.2 leftovers, once", () => {
+  const folder = join(home, "work");
+  writeFileSync(configFile(), JSON.stringify({
+    deviceName: "Laptop", pairing: { persistent: true }, terminal: { enabled: false },
+    phoneAccess: { folders: [{ path: folder, start: true }], terminal: false, launchPermissionMode: "default" },
+  }));
+  assert.equal(loadPhoneAccess({ baseDir: home }).launchPermissionMode, "ask", "loading reads the old value as ask");
+  assert.equal(JSON.parse(readFileSync(configFile(), "utf8")).phoneAccess.launchPermissionMode, "default", "loading alone does not rewrite");
+  assert.equal(migrateWeftConfig({ baseDir: home }), true);
+  const saved = JSON.parse(readFileSync(configFile(), "utf8"));
+  assert.deepEqual(Object.keys(saved).sort(), ["deviceName", "phoneAccess"]);
+  assert.equal(saved.phoneAccess.launchPermissionMode, "ask");
+  assert.equal(saved.phoneAccess.terminal, false);
+  assert.equal(migrateWeftConfig({ baseDir: home }), false, "idempotent");
+  assert.throws(() => savePhoneAccess({ launchPermissionMode: "default" }, { baseDir: home }), { code: "invalid-policy" });
 });
 
 test("migration merges roots by path case-insensitively on Windows and ignores disabled sharing", () => {

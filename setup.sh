@@ -17,28 +17,28 @@ node "$root/extension/dist/weft.mjs" install \
   --from "$root/extension/dist" \
   --skill "$root/skill/weft-how-to-use/SKILL.md"
 
-# Transport is configured once, in a single file: ~/.weft/weft.config.json (via `weft
-# set-transport`) — never via .env / env vars, so re-running this script never overwrites it.
+# The connection is configured once, in a single file: ~/.weft/weft.config.json (via `weft
+# connection`) — never via .env / env vars, so re-running this script never overwrites it.
 weft_config="$HOME/.weft/weft.config.json"
 if [ -f "$weft_config" ]; then
-  echo "Existing transport config found at $weft_config — left untouched."
+  echo "Existing connection config found at $weft_config — left untouched."
 else
-  echo "No transport configured yet. Run:"
-  echo "  weft set-transport supabase --url <url> --anon-key <key>"
-  echo "(or 'weft set-transport devtunnel' for a self-hosted relay, no cloud account)."
+  echo "No connection configured yet. Run:"
+  echo "  weft connection supabase   (credentials in ~/.weft/supabase.json)"
+  echo "(or 'weft connection devtunnel' for a self-hosted relay, no cloud account)."
 fi
 
-# Remote "spawn a session" requests from the phone need a default project/folder to open. If
-# none is registered yet, ask once — leave blank to use the home directory (~). Re-running this
-# script never touches an existing default (weft.mjs's addProject only creates/updates by name).
+# Remote "spawn a session" requests from the phone need a default folder to open. If none is
+# shared yet, ask once — leave blank to use the home directory (~). Re-running this script never
+# touches an existing default.
 weft_bin="$root/extension/bin/weft.mjs"
-if node "$weft_bin" list-projects 2>/dev/null | grep -q "(default)"; then
-  echo "Default remote-session project already set — left untouched."
+if node "$weft_bin" access 2>/dev/null | grep -q "(default)"; then
+  echo "Default remote-session folder already set — left untouched."
 else
   read -r -p "Default folder for remote sessions started from the Weft app (blank = home directory, $HOME): " folder
   folder="${folder:-$HOME}"
-  node "$weft_bin" add-project home "$folder" --default
+  node "$weft_bin" access add "$folder" --name home --default --no-files
 fi
 
 echo
-echo "Done. Start 'copilot'; Weft prints a pairing QR (or run /weft). Scan it from the Weft app."
+echo "Done. Start 'copilot'; run 'weft on' for the pairing QR and scan it from the Weft app."

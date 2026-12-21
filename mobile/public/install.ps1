@@ -9,9 +9,9 @@
   (~/.copilot/extensions/weft — CODE only). Also installs a
   "how to use Weft" skill to ~/.copilot/skills/weft-how-to-use/SKILL.md, the same way the extension goes
   to ~/.copilot/extensions/weft, so the agent can answer usage questions directly. All user
-  config (projects, transport choice) lives separately in ~/.weft/weft.config.json, written via
-  `weft set-transport` — there is NO env var / .env for this, so re-running this installer to
-  update to a newer build never silently resets or shadows your chosen transport. Also
+  config (phone access, connection choice) lives separately in ~/.weft/weft.config.json, written via
+  `weft connection` — there is NO env var / .env for this, so re-running this installer to
+  update to a newer build never silently resets or shadows your chosen connection. Also
   registers a `weft` command on your PATH. No git clone or Node build is required — just
   Node.js 20 or newer.
 
@@ -47,7 +47,7 @@
   existing ~/.weft/weft.config.json choice is left untouched; otherwise, if the session is
   interactive, you'll be prompted with your hostname as the default (just press Enter to keep
   it), or it defaults to the hostname non-interactively without writing anything (so it keeps
-  following hostname changes until you explicitly set your own with `weft set-name`).
+  following hostname changes until you explicitly set your own with `weft name`).
 
 .PARAMETER Force
   Re-apply -Transport (or the default) even if a transport is already configured in
@@ -197,7 +197,7 @@ Ok "SKILL.md -> $skillDir  $(Dim '(how-to-use skill for Copilot CLI and the app)
 # ---------------------------------------------------------------------------------------------
 # Step 3: apply the transport choice to ~/.weft/weft.config.json — the ONLY place the extension
 # and weft.mjs ever read transport config from (no env var, no .env — see transportConfig.mjs /
-# transportFactory.mjs). Calls the just-downloaded weft.mjs's own `set-transport` command so this
+# transportFactory.mjs). Calls the just-downloaded weft.mjs's own `connection` command so this
 # installer never has to duplicate its validation/persistence logic. A stale .env from an older
 # install (that config format is retired, no migration) is simply removed so it can't linger
 # around looking authoritative when it's now inert.
@@ -215,10 +215,10 @@ foreach ($p in $legacyEnvPaths) {
 
 if ($applyTransport) {
     # Always seed ~/.weft/supabase.json with the hosted (or -SupabaseUrl/-SupabaseKey overridden)
-    # creds, REGARDLESS of the chosen transport. That way `weft set-transport supabase` later is
+    # creds, REGARDLESS of the chosen transport. That way `weft connection supabase` later is
     # truly zero-config even for a devtunnel-first install — the creds are already on disk, so the
     # user never has to re-run the installer or hunt down a url + anon key to switch. We write the
-    # file directly (not via `weft set-transport`) so seeding creds and flipping the pointer stay
+    # file directly (not via `weft connection`) so seeding creds and flipping the pointer stay
     # independent. Skip the write if the file already exists AND the caller didn't explicitly pass
     # -SupabaseUrl/-SupabaseKey AND -Force wasn't used — same "installer only refreshes code"
     # contract as everything else in this script.
@@ -233,16 +233,16 @@ if ($applyTransport) {
         $json = ([pscustomobject]@{ url = $SupabaseUrl; anonKey = $SupabaseKey }) | ConvertTo-Json -Compress
         [System.IO.File]::WriteAllText($tmp, $json + "`n")
         Move-Item -Path $tmp -Destination $supabaseCredsPath -Force
-        Ok "seeded supabase credentials -> $supabaseCredsPath  $(Dim '(so `weft set-transport supabase` works anytime)')"
+        Ok "seeded supabase credentials -> $supabaseCredsPath  $(Dim '(so `weft connection supabase` works anytime)')"
     }
     # Flip the pointer to the chosen transport. supabase needs no --url/--anon-key —
     # resolveTransportDescriptor reads supabase.json (just guaranteed to exist) at pairing time.
     if ($Transport -eq 'supabase') {
-        & node $weftBin set-transport supabase | Out-Null
+        & node $weftBin connection supabase | Out-Null
     } else {
-        & node $weftBin set-transport devtunnel | Out-Null
+        & node $weftBin connection devtunnel | Out-Null
     }
-    if ($LASTEXITCODE -ne 0) { throw "weft set-transport failed (exit $LASTEXITCODE)" }
+    if ($LASTEXITCODE -ne 0) { throw "weft connection failed (exit $LASTEXITCODE)" }
     Ok "wrote transport config ($Transport) -> $weftConfigPath"
 }
 
@@ -250,7 +250,7 @@ if ($applyTransport) {
 # Step 4: choose a device name — shown to your phone in the DEVICES list instead of the raw OS
 # hostname. An existing ~/.weft/weft.config.json choice always wins unless the caller explicitly
 # passed -DeviceName or -Force (same "installer only ever refreshes code" contract as Step 1's
-# transport choice). Calls the just-downloaded weft.mjs's own `set-name` command so this installer
+# transport choice). Calls the just-downloaded weft.mjs's own `name` command so this installer
 # never has to duplicate its validation/persistence logic.
 # ---------------------------------------------------------------------------------------------
 StepHeader 4 $TOTAL_STEPS 'Choose your device name'
@@ -281,10 +281,15 @@ if ($existingDeviceName -and -not $deviceNameExplicit -and -not $Force) {
             Info "Non-interactive session — using hostname '$defaultDeviceName' (pass -DeviceName to override)."
         }
     }
-    & node $weftBin set-name $chosenDeviceName | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "weft set-name failed (exit $LASTEXITCODE)" }
+    & node $weftBin name $chosenDeviceName | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "weft name failed (exit $LASTEXITCODE)" }
     Ok "Device name: $chosenDeviceName -> $weftConfigPath"
 }
+
+# The same final step `weft update` runs: restart a Station that runs older code, migrate settings
+# and reload Weft in open Copilot sessions. Nothing to do on a first install.
+& node $weftBin __after-update | Out-Host
+if ($LASTEXITCODE -ne 0) { Warn 'Could not finish updating Station. Run `weft restart` if Station is on.' }
 
 # ---------------------------------------------------------------------------------------------
 # Step 5: put the `weft` command on PATH. The weft.cmd shim next to the bundle was already
@@ -311,15 +316,11 @@ if ($pathEntries -notcontains $InstallDir) {
 # ---------------------------------------------------------------------------------------------
 StepHeader 6 $TOTAL_STEPS 'Done'
 Write-Host ''
-Write-Host "  $(Bold '1.') Run $(Cyan '/weft') in Copilot CLI, or open Weft pairing in a local Copilot app session."
-Write-Host "  $(Bold '2.') Open $(Cyan 'https://useweft.netlify.app') on your phone and scan the QR."
-Write-Host "  $(Bold '3.') Trigger a Copilot action and approve / deny from your phone."
+Write-Host "  $(Bold '1.') Open a new terminal and run $(Cyan 'weft on'). Station starts now and at every sign-in, and prints a QR."
+Write-Host "  $(Bold '2.') Scan the QR with the Weft app, or open $(Cyan 'https://useweft.netlify.app') on your phone and scan it there."
+Write-Host "  $(Bold '3.') Share folders with the phone: $(Cyan 'weft access add <path>'), or Phone access in Control Center."
 Write-Host ''
-Write-Host "  Want a station for your phone to spawn Copilot sessions on THIS machine directly"
-Write-Host "  (requires an installed, signed-in CLI)? Open a new terminal and run: $(Cyan 'weft start')"
-Write-Host "  Open the laptop app window: $(Cyan 'weft') (same as weft ui)."
-Write-Host '  Use weft ui --browser for a normal browser tab.'
-Write-Host '  Start Station explicitly from Control; opening the dashboard starts no workloads.'
+Write-Host "  Open Control Center: $(Cyan 'weft') (same as weft ui; weft ui --browser for a normal browser tab)."
 Write-Host "  Terminal command reference: $(Cyan 'weft help')"
 Write-Host ''
 if ($Transport -eq 'devtunnel') {
@@ -327,4 +328,4 @@ if ($Transport -eq 'devtunnel') {
     Write-Host "  'sign-in required', run $(Cyan 'weft signin'); check it any time with $(Cyan 'weft status')."
     Write-Host ''
 }
-Write-Host (Dim "Uninstall: run 'weft stop', unregister the Weft-station-* task in Task Scheduler, then Remove-Item -Recurse -Force `"$InstallDir`", `"$weftHome`", `"$skillDir`"")
+Write-Host (Dim "Uninstall: run 'weft off', unregister the Weft-station-* task in Task Scheduler, then Remove-Item -Recurse -Force `"$InstallDir`", `"$weftHome`", `"$skillDir`"")

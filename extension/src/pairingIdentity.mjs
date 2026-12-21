@@ -2,7 +2,7 @@
 //
 // Persisted pairing identity: ~/.weft/pairing-identity.json — Station's channelId, keypair and the
 // ONE trusted phone key. The same identity is reused across Station runs so a paired phone
-// reconnects without rescanning; `weft rotate-pairing` replaces it.
+// reconnects without rescanning; `weft pair --new-phone` replaces it.
 import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -93,7 +93,7 @@ export async function getOrCreatePersistedIdentity({ baseDir } = {}) {
   return { channelId, keyPair, everConnected: false, peerPublicKeyB64: null };
 }
 
-/** Force a new persisted channelId + keypair (`weft rotate-pairing`) — e.g. if a device/QR may
+/** Force a new persisted channelId + keypair (`weft pair --new-phone`) — e.g. if a device/QR may
  * have leaked. Any phone paired against the old identity will need to rescan, so this always
  * resets everConnected (and the remembered peer key) back to unset. */
 export async function rotatePersistedIdentity({ baseDir } = {}) {

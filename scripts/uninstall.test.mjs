@@ -21,10 +21,10 @@ test("the Windows uninstaller stops Station and unregisters the Station and lega
   const relayPrefix = legacyRelayTaskName({ baseDir: "C:\\Users\\me\\.weft", platform: "win32" }).replace(/[0-9a-f]{16}$/, "");
   assert.ok(powershellScript.includes(`'${stationPrefix}*'`), "matches Weft-station-<hash>");
   assert.ok(powershellScript.includes(`'${relayPrefix}*'`), "matches the 0.2 Weft-relay-<hash>");
-  assert.match(powershellScript, /& node \$cli stop/);
+  assert.match(powershellScript, /& node \$cli off/);
   assert.match(powershellScript, /Unregister-ScheduledTask -TaskName \$task\.TaskName -TaskPath '\\' -Confirm:\$false/);
   assert.match(powershellScript, /GetCurrent\(\)\.User\.Value/, "only this user's tasks are removed");
-  assert.ok(powershellScript.indexOf("stop") < powershellScript.indexOf("Remove-Item -Recurse"), "Station stops before its code is removed");
+  assert.ok(powershellScript.indexOf("$cli off") < powershellScript.indexOf("Remove-Item -Recurse"), "Station stops before its code is removed");
 });
 
 test("the Windows uninstaller is valid PowerShell", { skip: process.platform !== "win32" }, () => {
@@ -38,7 +38,7 @@ test("the macOS/Linux uninstaller stops Station and removes the LaunchAgent it r
   assert.ok(shellScript.includes(`gui/$(id -u)/${STATION_LAUNCH_AGENT_LABEL}`));
   assert.equal(stationLaunchAgentPath({ userHome: "H" }), join("H", "Library", "LaunchAgents", `${STATION_LAUNCH_AGENT_LABEL}.plist`));
   assert.ok(shellScript.includes(`plist="$HOME/Library/LaunchAgents/${STATION_LAUNCH_AGENT_LABEL}.plist"`));
-  assert.match(shellScript, /node "\$dest\/weft\.mjs" stop/);
+  assert.match(shellScript, /node "\$dest\/weft\.mjs" off/);
 });
 
 test("the macOS/Linux uninstaller removes code and skill but keeps ~/.weft", { skip: process.platform === "win32" }, () => {

@@ -41,7 +41,7 @@ On the laptop (Weft 0.3):
 
 - **One trusted phone.** Station keeps its key pair and exactly one trusted phone public
   key in `~/.weft/pairing-identity.json`. Every connection runs a fresh challenge that the
-  phone must answer with that key. `weft start --new-device` replaces the trusted phone.
+  phone must answer with that key. `weft pair --new-phone` replaces the trusted phone.
 - **Local pipe secret.** Copilot sessions connect to Station over a local named pipe or
   Unix socket. The first frame must carry the random secret in `~/.weft/station.secret`,
   which Station restricts to the current user (`icacls` on Windows, mode 0600 elsewhere);

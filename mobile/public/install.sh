@@ -9,10 +9,10 @@
 # (~/.copilot/extensions/weft - CODE only). Also installs a "how to use Weft" skill to
 # ~/.copilot/skills/weft-how-to-use/SKILL.md, the same way the extension goes to
 # ~/.copilot/extensions/weft, so the agent can answer usage questions directly. All user
-# config (projects, transport choice) lives separately in ~/.weft/weft.config.json, written
-# via `weft set-transport` - there is NO env var / .env for this, so re-running this
+# config (phone access, connection choice) lives separately in ~/.weft/weft.config.json, written
+# via `weft connection` - there is NO env var / .env for this, so re-running this
 # installer to update to a newer build never silently resets or shadows your chosen
-# transport. No git clone or Node build is required on your machine (just Node.js 20 or newer).
+# connection. No git clone or Node build is required on your machine (just Node.js 20 or newer).
 #
 # Choose your transport non-interactively: WEFT_TRANSPORT=supabase|devtunnel
 #   curl -fsSL https://useweft.netlify.app/install.sh | WEFT_TRANSPORT=devtunnel bash
@@ -27,7 +27,7 @@
 # If omitted: an existing ~/.weft/weft.config.json choice is left untouched; otherwise, if the
 # session is interactive, you'll be prompted with your hostname as the default (just press
 # Enter to keep it), or it defaults to the hostname non-interactively without writing anything
-# (so it keeps following hostname changes until you explicitly set your own with `weft set-name`).
+# (so it keeps following hostname changes until you explicitly set your own with `weft name`).
 #
 # Force re-applying the transport (or device name) even if one is already configured: WEFT_FORCE=1
 set -euo pipefail
@@ -176,7 +176,7 @@ ok "SKILL.md -> $SKILL_DIR  (how-to-use skill for Copilot CLI and the app)"
 # ---------------------------------------------------------------------------
 # Step 3: apply the transport choice to ~/.weft/weft.config.json - the ONLY place the extension
 # and weft.mjs ever read transport config from (no env var, no .env - see transportConfig.mjs /
-# transportFactory.mjs). Calls the just-downloaded weft.mjs's own `set-transport` command so this
+# transportFactory.mjs). Calls the just-downloaded weft.mjs's own `connection` command so this
 # installer never has to duplicate its validation/persistence logic. A stale .env from an older
 # install (that config format is retired, no migration) is simply removed so it can't linger
 # around looking authoritative when it's now inert.
@@ -193,10 +193,10 @@ done
 
 if [ "$APPLY_TRANSPORT" = "1" ]; then
   # Always seed ~/.weft/supabase.json with the hosted (or WEFT_SUPABASE_URL/ANON_KEY overridden)
-  # creds, REGARDLESS of the chosen transport. That way `weft set-transport supabase` later is
+  # creds, REGARDLESS of the chosen transport. That way `weft connection supabase` later is
   # truly zero-config even for a devtunnel-first install — the creds are already on disk, so the
   # user never has to re-run the installer or hunt down a url + anon key to switch. We write the
-  # file directly (not via `weft set-transport`) so seeding creds and flipping the pointer stay
+  # file directly (not via `weft connection`) so seeding creds and flipping the pointer stay
   # independent. Skip the write if the file already exists AND the caller didn't explicitly set
   # WEFT_SUPABASE_URL/ANON_KEY AND WEFT_FORCE wasn't used - same contract as everywhere else.
   SUPABASE_CREDS_PATH="$WEFT_HOME/supabase.json"
@@ -214,14 +214,14 @@ if [ "$APPLY_TRANSPORT" = "1" ]; then
     ' "$TMP_CREDS" "$RELAY_URL" "$RELAY_KEY"
     mv -f "$TMP_CREDS" "$SUPABASE_CREDS_PATH"
     chmod 600 "$SUPABASE_CREDS_PATH" 2>/dev/null || true
-    ok "seeded supabase credentials -> $SUPABASE_CREDS_PATH (so 'weft set-transport supabase' works anytime)"
+    ok "seeded supabase credentials -> $SUPABASE_CREDS_PATH (so 'weft connection supabase' works anytime)"
   fi
   # Flip the pointer to the chosen transport. supabase needs no --url/--anon-key -
   # resolveTransportDescriptor reads supabase.json (just guaranteed to exist) at pairing time.
   if [ "$TRANSPORT" = "supabase" ]; then
-    node "$INSTALL_DIR/weft.mjs" set-transport supabase >/dev/null
+    node "$INSTALL_DIR/weft.mjs" connection supabase >/dev/null
   else
-    node "$INSTALL_DIR/weft.mjs" set-transport devtunnel >/dev/null
+    node "$INSTALL_DIR/weft.mjs" connection devtunnel >/dev/null
   fi
   ok "wrote transport config ($TRANSPORT) -> $WEFT_CONFIG_PATH"
 fi
@@ -230,7 +230,7 @@ fi
 # Step 4: choose a device name - shown to your phone in the DEVICES list instead of the raw OS
 # hostname. An existing ~/.weft/weft.config.json choice always wins unless the caller explicitly
 # set WEFT_DEVICE_NAME or WEFT_FORCE=1 (same "installer only ever refreshes code" contract as
-# Step 1's transport choice). Calls the just-downloaded weft.mjs's own `set-name` command so this
+# Step 1's transport choice). Calls the just-downloaded weft.mjs's own `name` command so this
 # installer never has to duplicate its validation/persistence logic.
 # ---------------------------------------------------------------------------
 step 4 "Choose your device name"
@@ -261,9 +261,13 @@ else
       ok "Non-interactive session - using hostname '$DEFAULT_DEVICE_NAME' (set WEFT_DEVICE_NAME to override)."
     fi
   fi
-  node "$INSTALL_DIR/weft.mjs" set-name "$CHOSEN_DEVICE_NAME" >/dev/null
+  node "$INSTALL_DIR/weft.mjs" name "$CHOSEN_DEVICE_NAME" >/dev/null
   ok "Device name: $CHOSEN_DEVICE_NAME -> $WEFT_CONFIG_PATH"
 fi
+
+# The same final step `weft update` runs: restart a Station that runs older code, migrate settings
+# and reload Weft in open Copilot sessions. Nothing to do on a first install.
+node "$INSTALL_DIR/weft.mjs" __after-update || warn "Could not finish updating Station. Run \`weft restart\` if Station is on."
 
 # ---------------------------------------------------------------------------
 step 5 'Registering the `weft` command'
@@ -310,15 +314,11 @@ esac
 # ---------------------------------------------------------------------------
 step 6 "Done"
 echo ""
-echo "  $(bold '1.') Run $(cyan '/weft') in Copilot CLI, or open Weft pairing in a local Copilot app session."
-echo "  $(bold '2.') Open $(cyan 'https://useweft.netlify.app') on your phone and scan the QR."
-echo "  $(bold '3.') Trigger a Copilot action and approve / deny from your phone."
+echo "  $(bold '1.') Open a new terminal and run $(cyan 'weft on'). Station starts now (and at sign-in on macOS) and prints a QR."
+echo "  $(bold '2.') Scan the QR with the Weft app, or open $(cyan 'https://useweft.netlify.app') on your phone and scan it there."
+echo "  $(bold '3.') Share folders with the phone: $(cyan 'weft access add <path>'), or Phone access in Control Center."
 echo ""
-echo "  Want a station for your phone to spawn Copilot sessions on THIS machine directly"
-echo "  (requires an installed, signed-in CLI)? Open a new terminal and run: $(cyan 'weft start')"
-echo "  Open the laptop app window: $(cyan 'weft') (same as weft ui)."
-echo "  Use weft ui --browser for a normal browser tab."
-echo "  Start Station explicitly from Control; opening the dashboard starts no workloads."
+echo "  Open Control Center: $(cyan 'weft') (same as weft ui; weft ui --browser for a normal browser tab)."
 echo "  Terminal command reference: $(cyan 'weft help')"
 echo ""
 if [ "$TRANSPORT" = "devtunnel" ]; then
@@ -326,4 +326,4 @@ if [ "$TRANSPORT" = "devtunnel" ]; then
   echo "  'sign-in required', run $(cyan 'weft signin'); check it any time with $(cyan 'weft status')."
   echo ""
 fi
-printf '%s\n' "$(dim "Uninstall: run 'weft stop' (on macOS also: launchctl bootout gui/$(id -u)/dev.weft.station; rm ~/Library/LaunchAgents/dev.weft.station.plist), then rm -rf \"$INSTALL_DIR\" \"$SHIM_PATH\" \"$HOME/.weft\" \"$SKILL_DIR\"")"
+printf '%s\n' "$(dim "Uninstall: run 'weft off' (on macOS also: launchctl bootout gui/$(id -u)/dev.weft.station; rm ~/Library/LaunchAgents/dev.weft.station.plist), then rm -rf \"$INSTALL_DIR\" \"$SHIM_PATH\" \"$HOME/.weft\" \"$SKILL_DIR\"")"

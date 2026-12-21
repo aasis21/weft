@@ -41,6 +41,8 @@ if (process.argv[2] === "install") {
   copyFileSync(fileURLToPath(import.meta.url), join(process.env.WEFT_INSTALL_DIR, "weft.mjs"));
 } else if (process.argv[2] === "help") {
   console.log("fixture-ready");
+} else if (process.argv[2] === "__after-update") {
+  // Nothing to finish: no Station runs in this fixture.
 } else {
   throw new Error("Unexpected fixture CLI invocation");
 }
@@ -93,7 +95,7 @@ test("bundled help and Copilot startup work without native assets; terminal fail
   };
   copyFileSync(join(dist, "weft.mjs"), join(directory, "weft.mjs"));
   copyFileSync(join(dist, "extension.mjs"), join(directory, "extension.mjs"));
-  for (const args of [["help"], ["start", "--help"]]) {
+  for (const args of [["help"], ["access"]]) {
     const result = await run(process.execPath, [join(directory, "weft.mjs"), ...args], { cwd: directory, env, timeout: 10_000 });
     assert.match(result.stdout, /weft|WEFT/);
     assert.doesNotMatch(result.stderr, /Cannot find module.*node-pty|native module/i);
@@ -218,7 +220,7 @@ test("hosted bootstrap, installed updater and local install deliver an isolated 
   }
   corruptNative = false;
   await run(process.execPath, [join(installed, "weft.mjs"), "update"], { cwd: directory, env, timeout: 30_000 });
-  assert.equal(readFileSync(config, "utf8"), '{"fixture":"preserve-config"}');
+  assert.equal(JSON.parse(readFileSync(config, "utf8")).fixture, "preserve-config", "the post-update migration keeps unrelated settings");
   assert.equal(readFileSync(pairing, "utf8"), '{"fixture":"preserve-pairing"}');
   assert.equal(readFileSync(join(unrelatedModule, "sentinel"), "utf8"), "preserve unrelated node_modules");
   await run(process.execPath, [bootstrap, "install", "--from", dist, "--skill", join(release, "weft-skill.md")], { cwd: directory, env, timeout: 30_000 });
