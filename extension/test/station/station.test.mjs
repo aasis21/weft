@@ -421,10 +421,13 @@ test("Station starts before its new tunnel has an address and offers a pairing c
 
 test("start launches Copilot in an allowed folder and binds the launch token to the session that dials in", async () => {
   const launches = [];
+  const dialing = [];
   let h;
+  // Each launch dials in as its own session, and the test waits for every dial before it ends.
   const launchSession = async (options) => {
     launches.push(options);
-    setTimeout(() => { void h.addSession("fresh-1", options.cwd, { launchToken: options.launchToken }); }, 10);
+    const sessionId = `fresh-${launches.length}`;
+    dialing.push(new Promise((done) => setTimeout(done, 10)).then(() => h.addSession(sessionId, options.cwd, { launchToken: options.launchToken })));
     return { ok: true, launchMarker: null };
   };
   h = await harness({ launchSession });
@@ -447,9 +450,11 @@ test("start launches Copilot in an allowed folder and binds the launch token to 
   // The phone can only narrow the approvals: "ask" (or any other explicit mode) asks, "allow-all" keeps the policy.
   for (const [requestId, permissionMode, expected] of [["r3", "ask", "ask"], ["r4", "default", "ask"], ["r5", "allow-all", "allow-all"]]) {
     await phone.channel.send(stationStart({ requestId, folder: h.folder, permissionMode }));
-    await waitFor(() => launches.length === Number(requestId.slice(1)) - 1, `launch ${requestId}`);
+    const connectedFrame = await waitFor(() => phone.frames(STATION_FRAME.LAUNCH).find((frame) => frame.requestId === requestId && frame.state === LAUNCH_STATE.CONNECTED), `${requestId} connected`);
+    assert.equal(connectedFrame.sessionId, `fresh-${launches.length}`);
     assert.equal(launches.at(-1).mode, expected, permissionMode);
   }
+  await Promise.all(dialing);
 });
 
 test("resume launches a saved session from an allowed folder; resuming a connected session is a no-op", async () => {

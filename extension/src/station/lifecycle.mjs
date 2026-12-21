@@ -47,8 +47,9 @@ const LEGACY_RELAY_WORKER_MARKER = "__background-worker relay";
 const SUPERVISOR_WORKER_MARKER = `& $nodeExecutable $weftCli '${WORKER_ARGUMENTS[0]}' '${WORKER_ARGUMENTS[1]}' $weftHome`;
 const SUPERVISOR_HOME_MARKER = (home) => `$weftHome=${powerShellLiteral(home)}`;
 
+// Paths for another platform's scripts use that platform's rules, so every generator is the same on any host.
 function homeHash(baseDir, platform) {
-  const resolvedHome = resolve(baseDir);
+  const resolvedHome = (platform === "win32" ? win32 : posix).resolve(baseDir);
   return createHash("sha256").update(platform === "win32" ? resolvedHome.toLowerCase() : resolvedHome).digest("hex").slice(0, 16);
 }
 
@@ -98,10 +99,10 @@ function powerShellLiteral(value) {
 /** The PowerShell loop the scheduled task runs. Mirrors nextSupervisorDelay. */
 export function stationSupervisorScript({ baseDir = weftHome(), cliPath, nodePath = process.execPath,
   timing = STATION_SUPERVISOR_TIMING } = {}) {
-  const home = resolve(baseDir);
+  const home = win32.resolve(baseDir);
   return `$ErrorActionPreference='Stop'
 $nodeExecutable=${powerShellLiteral(nodePath)}
-$weftCli=${powerShellLiteral(resolve(cliPath))}
+$weftCli=${powerShellLiteral(win32.resolve(cliPath))}
 ${SUPERVISOR_HOME_MARKER(home)}
 $stopMarkerPath=${powerShellLiteral(win32.join(home, STATION_STOP_MARKER_FILE))}
 $restartStatePath=${powerShellLiteral(win32.join(home, STATION_RESTARTS_FILE))}
@@ -161,7 +162,7 @@ export function stationTaskScript(operation, {
   systemRoot = process.env.SystemRoot || "C:\\Windows",
 } = {}) {
   if (!["start", "stop", "status"].includes(operation)) throw new Error("Invalid Station task operation.");
-  const home = resolve(baseDir);
+  const home = win32.resolve(baseDir);
   const taskName = stationTaskName({ baseDir, platform: "win32" });
   const legacyTaskName = legacyRelayTaskName({ baseDir, platform: "win32" });
   const installId = stationInstallId({ cliPath, platform: "win32" }) ?? "unknown";
