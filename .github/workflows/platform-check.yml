@@ -41,4 +41,4 @@ jobs:
           extension/test/station/launcher.test.mjs
           extension/test/controlCenter.test.mjs
       - name: Exercise installation and update transaction
-        run: node --test extension/test/cliUpdate.test.mjs scripts/native-install.test.mjs
+        run: node --test --test-concurrency=1 extension/test/cli.test.mjs extension/test/station/lifecycle.test.mjs scripts/native-install.test.mjs
