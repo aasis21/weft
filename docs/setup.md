@@ -160,8 +160,8 @@ This APK is for local testing, not a signed production release.
 (Windows Task Scheduler task `Weft-station-<hash>` with a sign-in trigger; a macOS
 LaunchAgent, best effort; a detached supervisor without autostart on Linux), starts it, and
 prints a pairing QR. You can close the terminal. From then on Station starts by itself when
-you sign in and restarts itself after a crash or hang; `weft start --no-autostart` skips the
-sign-in trigger. Use `weft status` to check it and `weft stop` to stop it until the next
+you sign in, restarts itself after a crash or hang, and is started again within 5 minutes if
+something kills it outright; `weft start --no-autostart` skips both triggers. Use `weft status` to check it and `weft stop` to stop it until the next
 `weft start`. For terminal-owned diagnostics, use `weft start --foreground`.
 
 Point the phone camera at the QR: it is a `https://useweft.netlify.app/pair#…` link that

@@ -36,6 +36,7 @@ export const STATION_RESTARTS_FILE = "station-restarts.json";
 export const STATION_FAILURE_FILE = "station-failure.json";
 export const STATION_SUPERVISOR_FILE = "station-supervisor.json";
 export const STATION_LAUNCH_AGENT_LABEL = "dev.weft.station";
+export const SELF_START_INTERVAL_MINUTES = 5;
 const WORKER_ARGUMENTS = ["__background-worker", "station"];
 // The 0.2 relay worker carries its Weft home on the command line; its relay server, watchdog and
 // devtunnel host are found as its children, so another home's relay is never touched.
@@ -158,6 +159,9 @@ function Get-WeftTask([string]$name) {
 function Test-LogonTrigger($task) {
   return [bool]($task -and ($task.Triggers | Where-Object { $_.CimClass.CimClassName -eq 'MSFT_TaskLogonTrigger' }))
 }
+function Test-SelfStartTrigger($task) {
+  return [bool]($task -and ($task.Triggers | Where-Object { $_.Repetition -and [string]$_.Repetition.Interval -eq 'PT${SELF_START_INTERVAL_MINUTES}M' }))
+}
 function Wait-TaskStopped([string]$name) {
   $deadline=[DateTime]::UtcNow.AddSeconds(10)
   do {
@@ -221,20 +225,24 @@ $strayWorkers=Stop-WeftProcesses @(${powerShellLiteral(WORKER_ARGUMENTS.join(" "
 $legacyRelayRemoved=Remove-LegacyRelayTask
 @{state='Stopped'; taskName=$taskName; wasRunning=($wasRunning -or $strayWorkers -gt 0); legacyRelayRemoved=$legacyRelayRemoved} | ConvertTo-Json -Compress`;
   }
-  const supervisorArguments = "-NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand " +
-    Buffer.from(stationSupervisorScript({ baseDir, cliPath, nodePath }), "utf16le").toString("base64");
+  // A headless conhost owns the supervisor's console, so Windows Terminal (the default console host on
+  // Windows 11) never adopts it and closing a terminal window cannot send it Ctrl+C or close events.
   const powerShellExecutable = win32.join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const description = `Weft Station. ${autostart ? "Starts at sign-in." : "Manual start only."} installId=${installId}`;
+  const consoleHostExecutable = win32.join(systemRoot, "System32", "conhost.exe");
+  const supervisorArguments = `--headless "${powerShellExecutable}" -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ` +
+    Buffer.from(stationSupervisorScript({ baseDir, cliPath, nodePath }), "utf16le").toString("base64");
+  const description = `Weft Station. ${autostart ? `Starts at sign-in and is re-checked every ${SELF_START_INTERVAL_MINUTES} minutes.` : "Manual start only."} installId=${installId}`;
   return `${prelude}
 $wantAutostart=$${autostart ? "true" : "false"}
-$actionExecutable=${powerShellLiteral(powerShellExecutable)}
+$actionExecutable=${powerShellLiteral(consoleHostExecutable)}
 $actionArguments=${powerShellLiteral(supervisorArguments)}
 $taskDescription=${powerShellLiteral(description)}
 $legacyRelayRemoved=Remove-LegacyRelayTask
 $existingTask=Get-WeftTask $taskName
 $definitionMatches=[bool]($existingTask -and $existingTask.Actions.Count -eq 1 -and
   $existingTask.Actions[0].Execute -eq $actionExecutable -and $existingTask.Actions[0].Arguments -eq $actionArguments -and
-  [string]$existingTask.Description -eq $taskDescription -and (Test-LogonTrigger $existingTask) -eq $wantAutostart)
+  [string]$existingTask.Description -eq $taskDescription -and (Test-LogonTrigger $existingTask) -eq $wantAutostart -and
+  (Test-SelfStartTrigger $existingTask) -eq $wantAutostart)
 if (Test-Path -LiteralPath $stopMarkerPath) { Remove-Item -LiteralPath $stopMarkerPath -Force }
 if ($definitionMatches -and [string]$existingTask.State -eq 'Running') {
   $outcome='already-running'
@@ -254,8 +262,10 @@ if ($definitionMatches -and [string]$existingTask.State -eq 'Running') {
     $taskPrincipal=New-ScheduledTaskPrincipal -UserId $currentUserSid -LogonType Interactive -RunLevel Limited
     $taskSettings=New-ScheduledTaskSettingsSet -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Hidden
     if ($wantAutostart) {
-      $taskTrigger=New-ScheduledTaskTrigger -AtLogOn -User ([Security.Principal.WindowsIdentity]::GetCurrent().Name)
-      $taskDefinition=New-ScheduledTask -Action $taskAction -Principal $taskPrincipal -Settings $taskSettings -Trigger $taskTrigger -Description $taskDescription
+      $logonTrigger=New-ScheduledTaskTrigger -AtLogOn -User ([Security.Principal.WindowsIdentity]::GetCurrent().Name)
+      # Safety net: if Station was killed outright, the next tick starts it; IgnoreNew skips a tick while it runs.
+      $selfStartTrigger=New-ScheduledTaskTrigger -Once -At ([DateTime]::Now.AddMinutes(1)) -RepetitionInterval (New-TimeSpan -Minutes ${SELF_START_INTERVAL_MINUTES})
+      $taskDefinition=New-ScheduledTask -Action $taskAction -Principal $taskPrincipal -Settings $taskSettings -Trigger @($logonTrigger, $selfStartTrigger) -Description $taskDescription
     } else {
       $taskDefinition=New-ScheduledTask -Action $taskAction -Principal $taskPrincipal -Settings $taskSettings -Description $taskDescription
     }

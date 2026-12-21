@@ -1,6 +1,6 @@
 {
   "name": "weft",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "Weft — mobile companion for GitHub Copilot CLI and local Copilot app sessions over an end-to-end encrypted relay.",
   "type": "module",

@@ -49,7 +49,7 @@ describe("Windows scheduled task", () => {
     assert.match(script, /-RestartCount 999/);
     assert.match(script, /-ExecutionTimeLimit \(\[TimeSpan\]::Zero\)/);
     assert.match(script, /-MultipleInstances IgnoreNew/);
-    assert.match(script, /Starts at sign-in\. installId=[0-9a-f]{16}/);
+    assert.match(script, /Starts at sign-in and is re-checked every 5 minutes\. installId=[0-9a-f]{16}/);
     assertPowerShellParses(script);
   });
 
@@ -57,6 +57,16 @@ describe("Windows scheduled task", () => {
     const script = stationTaskScript("start", { baseDir: "C:\\Users\\a\\.weft", cliPath: "C:\\Weft\\weft.mjs", autostart: false });
     assert.match(script, /\$wantAutostart=\$false/);
     assert.match(script, /Manual start only\./);
+    assert.match(script, /\$definitionMatches=[\s\S]*\(Test-SelfStartTrigger \$existingTask\) -eq \$wantAutostart/);
+  });
+
+  test("autostart also re-starts a killed Station every 5 minutes without doubling a running one", () => {
+    const script = stationTaskScript("start", { baseDir: "C:\\Users\\a\\.weft", cliPath: "C:\\Weft\\weft.mjs" });
+    assert.match(script, /New-ScheduledTaskTrigger -Once -At \(\[DateTime\]::Now\.AddMinutes\(1\)\) -RepetitionInterval \(New-TimeSpan -Minutes 5\)/);
+    assert.match(script, /-Trigger @\(\$logonTrigger, \$selfStartTrigger\)/);
+    assert.match(script, /-MultipleInstances IgnoreNew/);
+    assert.match(script, /Repetition\.Interval -eq 'PT5M'/);
+    assertPowerShellParses(script);
   });
 
   test("start removes the 0.2 relay task and replaces a task from another version instead of refusing", () => {
@@ -79,11 +89,13 @@ describe("Windows scheduled task", () => {
     }
   });
 
-  test("the task action is the hidden supervisor running the Station worker", () => {
+  test("the task action runs the hidden supervisor under a headless console that no terminal window can host or close", () => {
     const script = stationTaskScript("start", { baseDir: "C:\\Users\\a\\.weft", cliPath: "C:\\Weft\\weft.mjs", nodePath: "C:\\node\\node.exe" });
     const supervisor = decodeEncodedCommand(script);
     assert.equal(supervisor, stationSupervisorScript({ baseDir: "C:\\Users\\a\\.weft", cliPath: "C:\\Weft\\weft.mjs", nodePath: "C:\\node\\node.exe" }));
     assert.match(script, /-WindowStyle Hidden -EncodedCommand/);
+    assert.ok(script.includes("$actionExecutable='C:\\Windows\\System32\\conhost.exe'"));
+    assert.match(script, /--headless "C:\\Windows\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe" -NoLogo/);
   });
 
   test("stop writes the stop marker before ending the task and its leftover worker processes", () => {

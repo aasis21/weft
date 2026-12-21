@@ -5,6 +5,13 @@ with the Weft extension and mobile app.
 
 ## Unreleased
 
+## 0.3.1
+
+- Station could be killed by closing a Windows Terminal window: on Windows 11 the default
+  terminal adopts the scheduled task's hidden console. Station now runs under a headless
+  console host that no terminal can adopt or close, and its task also re-starts it every
+  5 minutes if something kills it outright. Run `weft start` once to update the task.
+
 ## 0.3.0
 
 **Breaking: pair once more.** 0.3.0 is not compatible with 0.2.x on either end. After
