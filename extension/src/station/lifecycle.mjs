@@ -23,7 +23,7 @@ import { isAbsolute, join, posix, resolve, win32 } from "node:path";
 import { promisify } from "node:util";
 import { appendStationLog } from "../stationLog.mjs";
 import { resolveVersion } from "../version.mjs";
-import { isPidAlive, readRegistry, weftHome, writeRegistryAtomic, clearRegistry } from "../weftHome.mjs";
+import { ensureWeftHome, isPidAlive, readRegistry, weftHome, writeRegistryAtomic, clearRegistry } from "../weftHome.mjs";
 import { readStationStatusFile } from "./statusFile.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -340,15 +340,22 @@ if ($definitionMatches -and [string]$existingTask.State -eq 'Running') {
 }
 
 async function runWindowsTaskOperation(operation, options, exec) {
-  const encoded = Buffer.from(stationTaskScript(operation, options), "utf16le").toString("base64");
+  // A script file, not -EncodedCommand: the start script carries the encoded supervisor, and encoding
+  // it again exceeds the 32,767-character Windows command line (0.3.3 shipped with that bug).
+  const home = ensureWeftHome(options.baseDir);
+  const scriptPath = join(home, `station-task-${operation}-${process.pid}-${Date.now()}.ps1`);
+  writeFileSync(scriptPath, `\ufeff${stationTaskScript(operation, options)}`, { encoding: "utf8", mode: 0o600 });
   let stdout;
   try {
-    ({ stdout } = await exec("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+    ({ stdout } = await exec("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath],
       { windowsHide: true, encoding: "utf8", timeout: 90_000 }));
   } catch (error) {
     const detail = /<S S="Error">([^<]+)/.exec(error.stderr ?? "")?.[1]?.split("_x000D_")[0]
-      ?.replaceAll("&amp;", "&")?.replaceAll("&lt;", "<")?.replaceAll("&gt;", ">");
-    throw new Error(`Weft Station ${operation} failed: ${detail || "Task Scheduler could not complete the operation."}`, { cause: error });
+      ?.replaceAll("&amp;", "&")?.replaceAll("&lt;", "<")?.replaceAll("&gt;", ">")
+      ?? String(error.stderr ?? "").trim().split(/\r?\n/).find(Boolean);
+    throw new Error(`Weft Station ${operation} failed: ${detail || error.code || error.message || "Task Scheduler could not complete the operation."}`, { cause: error });
+  } finally {
+    rmSync(scriptPath, { force: true });
   }
   const result = JSON.parse(String(stdout).trim().split(/\r?\n/).pop());
   if (typeof result?.state !== "string" || typeof result?.taskName !== "string") throw new Error("Task Scheduler returned an invalid Weft status.");

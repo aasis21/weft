@@ -132,22 +132,38 @@ describe("Windows scheduled task", () => {
     assertPowerShellParses(script);
   });
 
-  test("operations run PowerShell with an encoded script and return its JSON, or a readable error", async () => {
-    const calls = [];
-    const result = await stationServiceOperation("start", { baseDir: "C:\\Users\\a\\.weft", cliPath: "C:\\Weft\\weft.mjs" }, {
-      platform: "win32",
-      exec: async (file, argv) => {
-        calls.push({ file, script: Buffer.from(argv.at(-1), "base64").toString("utf16le") });
-        return { stdout: '{"state":"Running","taskName":"Weft-station-x","outcome":"restarted","autostart":true}\r\n' };
-      },
-    });
-    assert.equal(result.outcome, "restarted");
-    assert.equal(calls[0].file, "powershell.exe");
-    assert.match(calls[0].script, /Register-ScheduledTask/);
-    await assert.rejects(stationServiceOperation("stop", { baseDir: "C:\\Users\\a\\.weft" }, {
-      platform: "win32",
-      exec: async () => { throw Object.assign(new Error("failed"), { stderr: '<S S="Error">Access is denied._x000D__x000A_</S>' }); },
-    }), /Weft Station stop failed: Access is denied\./);
+  test("operations run PowerShell from a private script file that never hits the command-line limit, and return its JSON or a readable error", async () => {
+    const home = mkdtempSync(join(tmpdir(), "weft-task-op-"));
+    try {
+      const calls = [];
+      const result = await stationServiceOperation("start", { baseDir: home, cliPath: "C:\\Weft\\weft.mjs" }, {
+        platform: "win32",
+        exec: async (file, argv) => {
+          const scriptPath = argv.at(-1);
+          calls.push({ file, argv, scriptPath, script: readFileSync(scriptPath, "utf8") });
+          return { stdout: '{"state":"Running","taskName":"Weft-station-x","outcome":"restarted","autostart":true}\r\n' };
+        },
+      });
+      assert.equal(result.outcome, "restarted");
+      assert.equal(calls[0].file, "powershell.exe");
+      assert.deepEqual(calls[0].argv.slice(-2, -1), ["-File"]);
+      assert.ok(!calls[0].argv.includes("-EncodedCommand"));
+      assert.match(calls[0].script, /Register-ScheduledTask/);
+      assert.ok(calls[0].argv.join(" ").length < 1_000, "the command line stays short however large the script is");
+      assert.equal(existsSync(calls[0].scriptPath), false, "the script file is removed afterwards");
+      const action = /\$actionArguments='([^']*)'/.exec(calls[0].script)?.[1] ?? "";
+      assert.ok(action.length > 0 && action.length < 16_000, `the task action (${action.length} chars) stays well under the 32,767-character limit`);
+      await assert.rejects(stationServiceOperation("stop", { baseDir: home }, {
+        platform: "win32",
+        exec: async () => { throw Object.assign(new Error("failed"), { stderr: '<S S="Error">Access is denied._x000D__x000A_</S>' }); },
+      }), /Weft Station stop failed: Access is denied\./);
+      await assert.rejects(stationServiceOperation("stop", { baseDir: home }, {
+        platform: "win32",
+        exec: async () => { throw Object.assign(new Error("spawn ENAMETOOLONG"), { code: "ENAMETOOLONG", stderr: "" }); },
+      }), /Weft Station stop failed: ENAMETOOLONG/);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
 

@@ -5,6 +5,10 @@ with the Weft extension and mobile app.
 
 ## Unreleased
 
+## 0.3.4
+
+- Fixed: on Windows, `weft on`, `weft restart`, `weft off` and the restart after `weft update` failed in 0.3.3 with "Task Scheduler could not complete the operation". The Station task script had grown past the 32,767-character Windows command line once encoded; Weft now runs it from a private script file. If you installed 0.3.3, run `weft update`.
+
 ## 0.3.3
 
 **Breaking: new command names.** The `weft` commands now read as what they do, grouped in
