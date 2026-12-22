@@ -396,7 +396,6 @@ const sessionsSlice = createSlice({
       const { summary } = action.payload;
       applyReportedTitle(session, summary.title || null);
       if (summary.cwd) session.meta.cwd = summary.cwd;
-      session.meta.host = summary.host;
       if (typeof summary.busy === 'boolean') session.connection.busy = summary.busy;
       session.connection.pendingApprovals = summary.pendingApprovals;
       session.connection.pendingForms = summary.pendingForms;

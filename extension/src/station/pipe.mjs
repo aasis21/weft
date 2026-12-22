@@ -169,7 +169,6 @@ function sanitizeHello(frame) {
   const text = (value, max) => (typeof value === "string" ? value.slice(0, max) : "");
   return {
     sessionId: frame.sessionId,
-    host: frame.host === "app" ? "app" : "cli",
     cwd: text(frame.cwd, 4096),
     pid: Number.isSafeInteger(frame.pid) && frame.pid > 0 ? frame.pid : null,
     title: text(frame.title, 200),

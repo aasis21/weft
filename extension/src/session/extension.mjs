@@ -183,7 +183,6 @@ export async function startWeftSession({
   station = connect({
     identity: {
       sessionId,
-      host: session.capabilities?.ui?.canvases ? "app" : "cli",
       cwd: session.cwd ?? session.workingDirectory ?? process.cwd(),
       pid: process.pid,
       version: resolveVersion(),

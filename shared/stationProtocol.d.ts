@@ -69,7 +69,6 @@ export interface SessionSummary {
   sessionId: string;
   title: string;
   cwd: string;
-  host: "cli" | "app";
   connectedAt: number | null;
   lastActivityAt: number | null;
   busy: boolean | null;

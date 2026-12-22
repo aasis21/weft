@@ -49,7 +49,7 @@ function createPipeChannel(sendFrame) {
 
 /**
  * @param {object} options
- * @param {{ sessionId: string, host: "cli"|"app", cwd: string, title?: string, pid?: number, version: string, launchToken?: string|null }} options.identity
+ * @param {{ sessionId: string, cwd: string, title?: string, pid?: number, version: string, launchToken?: string|null }} options.identity
  * @param {{ rebind(channel): Promise<void>, detach(): void }} [options.relay] - may be set later with setRelay
  * @param {(event: string, fields?: object, level?: string) => void} [options.log]
  */
@@ -78,7 +78,6 @@ export function connectSessionToStation({
     ...pipeOptions,
     hello: () => ({
       sessionId: identity.sessionId,
-      host: identity.host === "app" ? "app" : "cli",
       cwd: identity.cwd ?? "",
       pid: identity.pid ?? process.pid,
       title: meta.title ?? "",

@@ -5,6 +5,10 @@ with the Weft extension and mobile app.
 
 ## Unreleased
 
+## 0.3.5
+
+- Fixed: every session was labelled "Copilot app" (Control Center, Station log), including terminal CLI sessions. The label was guessed from canvas support, which the CLI has too, and Copilot exposes no reliable way to tell the two apart, so Weft no longer shows it.
+
 ## 0.3.4
 
 - Fixed: on Windows, `weft on`, `weft restart`, `weft off` and the restart after `weft update` failed in 0.3.3 with "Task Scheduler could not complete the operation". The Station task script had grown past the 32,767-character Windows command line once encoded; Weft now runs it from a private script file. If you installed 0.3.3, run `weft update`.

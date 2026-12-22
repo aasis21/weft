@@ -209,7 +209,7 @@ async function harness({ timing = {}, sessionsApi, launchSession, diagnoseLaunch
     const states = [];
     const prompts = [];
     const client = connectSessionToStation({
-      identity: { sessionId, host: "cli", cwd, version: "test", title: sessionId, launchToken },
+      identity: { sessionId, cwd, version: "test", title: sessionId, launchToken },
       relay,
       pipeOptions,
       onStateChange: (state) => states.push(state),
@@ -383,7 +383,7 @@ test("a session whose process dies leaves the phone's list within a second", asy
   const phone = await helloPhone(h);
   const socket = netConnect(h.address);
   await new Promise((resolve) => socket.once("connect", resolve));
-  socket.write(`${JSON.stringify({ t: "hello", secret: h.secret, sessionId: "doomed", host: "cli", cwd: h.folder, pid: 1, title: "doomed", version: "x" })}\n`);
+  socket.write(`${JSON.stringify({ t: "hello", secret: h.secret, sessionId: "doomed", cwd: h.folder, pid: 1, title: "doomed", version: "x" })}\n`);
   await waitFor(() => phone.frames(STATION_FRAME.SESSIONS).some((frame) => frame.sessions.some((s) => s.sessionId === "doomed")), "doomed listed");
   const killedAt = Date.now();
   socket.destroy();

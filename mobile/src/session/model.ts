@@ -128,7 +128,6 @@ export interface SessionMeta {
   cwd: string | null;
   kind: 'live' | 'demo';
   /** Copilot CLI or the Copilot app. */
-  host?: 'cli' | 'app';
   addedAt: number;
 }
 

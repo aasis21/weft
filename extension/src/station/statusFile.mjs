@@ -17,7 +17,6 @@ function normalizeSessionEntry(entry) {
     sessionId: entry.sessionId,
     title: stringOrNull(entry.title),
     cwd: stringOrNull(entry.cwd),
-    host: entry.host === "app" ? "app" : "cli",
     visible: entry.visible === true,
     busy: typeof entry.busy === "boolean" ? entry.busy : null,
     pendingApprovals: countOrZero(entry.pendingApprovals),

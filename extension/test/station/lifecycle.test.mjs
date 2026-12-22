@@ -499,7 +499,7 @@ describe("status file", () => {
     const status = readStationStatusFile({ baseDir });
     assert.equal(status.status, "online");
     assert.deepEqual(status.transport, { kind: "devtunnel", state: "hosting", url: "wss://x" });
-    assert.deepEqual(status.sessionList, [{ sessionId: "s1", title: "T", cwd: "C:\\p", host: "app", visible: true, busy: false, pendingApprovals: 1, pendingForms: 0, connectedAt: 1, lastActivityAt: 2 }]);
+    assert.deepEqual(status.sessionList, [{ sessionId: "s1", title: "T", cwd: "C:\\p", visible: true, busy: false, pendingApprovals: 1, pendingForms: 0, connectedAt: 1, lastActivityAt: 2 }]);
     assert.deepEqual(status.phone, { connected: true, name: "Pixel", lastSeenAt: 7 });
     assert.deepEqual(status.lease, { active: true, until: 99 });
     assert.equal(status.pid, process.pid);

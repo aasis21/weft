@@ -691,7 +691,6 @@ export class SessionRuntime {
       renamed: false,
       cwd: summary.cwd || null,
       kind: demo ? 'demo' : 'live',
-      host: summary.host,
       addedAt: this.clock(),
     };
     allowTranscriptWrites(key);
@@ -881,7 +880,7 @@ export class SessionRuntime {
           this.awaitingListing.set(key, this.clock() + LAUNCH_LISTING_GRACE_MS);
           this.armListingCheck(channelId, key, LAUNCH_LISTING_GRACE_MS);
           this.addListedSession(channelId, {
-            sessionId, title: pending.title, cwd: pending.cwd ?? '', host: 'cli',
+            sessionId, title: pending.title, cwd: pending.cwd ?? '',
             connectedAt: this.clock(), lastActivityAt: null, busy: null, pendingApprovals: 0, pendingForms: 0,
           });
           this.store.dispatch(titleSet({ id: key, title: pending.title }));

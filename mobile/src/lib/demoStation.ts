@@ -140,7 +140,6 @@ export async function startDemoStation(): Promise<DemoStation> {
     sessionId: DEMO_SESSION_ID,
     title: 'Demo session',
     cwd: DEMO_CWD,
-    host: 'cli' as const,
     connectedAt: Date.now(),
   };
   const snapshot = () => stationSnapshot({

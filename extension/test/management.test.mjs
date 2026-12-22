@@ -114,7 +114,7 @@ test("status comes from Station's status file while its process runs, never from
     status: "online", detail: null, since: 1, pid: process.pid, version: "0.3.0", startedAt: 1, updatedAt: 2,
     transport: { kind: "devtunnel", state: "online", url: "https://abc.devtunnels.ms/path" },
     sessions: { visible: 1, hidden: 1 },
-    sessionList: [{ sessionId: "s1", title: "One", cwd: "C:\\x", host: "cli", visible: true }],
+    sessionList: [{ sessionId: "s1", title: "One", cwd: "C:\\x", visible: true }],
     phone: { connected: true, name: "Phone", lastSeenAt: 3 }, lease: { active: true, until: 4 },
   };
   const running = await manager.state();

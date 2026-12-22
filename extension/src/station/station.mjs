@@ -217,7 +217,7 @@ export function createStation({
       void sendToPhone(sessionFrame(sessionId, message));
     },
     onSessionConnected: (sessionId, hello) => {
-      safeLog("session.connected", { sessionId, kind: hello.host });
+      safeLog("session.connected", { sessionId });
       if (hello.launchToken) {
         const bound = launcher.bind(hello.launchToken, sessionId);
         // The session runs the phone's first prompt whether or not the phone is still connected.

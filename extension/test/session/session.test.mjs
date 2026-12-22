@@ -86,7 +86,7 @@ function recordingRelay() {
 test("the relay is bound only while the phone is connected and the session visible", async () => {
   const station = await fakeStation();
   const relay = recordingRelay();
-  const client = connectSessionToStation({ identity: { sessionId: "s1", host: "cli", cwd: "C:\\x", version: "1" }, relay, pipeOptions: station.pipeOptions });
+  const client = connectSessionToStation({ identity: { sessionId: "s1", cwd: "C:\\x", version: "1" }, relay, pipeOptions: station.pipeOptions });
   cleanups.push(() => client.close());
   client.start();
   await waitFor(() => client.state().stationConnected, "welcome");

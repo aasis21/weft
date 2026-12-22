@@ -107,13 +107,13 @@ describe('sessionsSlice', () => {
     state = sessionsReducer(state, sessionSummaryApplied({
       id: 'laptop:s1',
       summary: {
-        sessionId: 's1', title: 'Old', cwd: 'C:\\repo', host: 'app', connectedAt: 1, lastActivityAt: 2,
+        sessionId: 's1', title: 'Old', cwd: 'C:\\repo', connectedAt: 1, lastActivityAt: 2,
         busy: true, pendingApprovals: 1, pendingForms: 2,
       },
     }));
 
     const session = state.entities['laptop:s1']!;
-    expect(session.meta).toMatchObject({ title: 'My label', renamed: true, cwd: 'C:\\repo', host: 'app' });
+    expect(session.meta).toMatchObject({ title: 'My label', renamed: true, cwd: 'C:\\repo' });
     expect(session.connection).toMatchObject({ busy: true, pendingApprovals: 1, pendingForms: 2, ended: false });
   });
 

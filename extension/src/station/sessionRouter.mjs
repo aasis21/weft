@@ -29,7 +29,6 @@ export function createSessionRouter({
     sessionId: entry.sessionId,
     title: entry.meta.title || entry.hello.title || "",
     cwd: entry.hello.cwd,
-    host: entry.hello.host,
     connectedAt: entry.connectedAt,
     lastActivityAt: entry.meta.lastActivityAt ?? null,
     busy: typeof entry.meta.busy === "boolean" ? entry.meta.busy : null,

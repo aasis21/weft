@@ -348,7 +348,6 @@ function controlCenterClient() {
     }
     $("sessions-list").replaceChildren(...sessions.map((session) => {
       const meta = [
-        session.host === "app" ? "Copilot app" : "Copilot CLI",
         session.busy ? "Working" : "Idle",
         session.pendingApprovals ? `${session.pendingApprovals} approval(s) waiting` : null,
         session.pendingForms ? `${session.pendingForms} question(s) waiting` : null,

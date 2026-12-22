@@ -267,7 +267,6 @@ export function normalizeSessionSummary(value) {
     sessionId: value.sessionId,
     title: typeof value.title === "string" ? value.title.slice(0, 200) : "",
     cwd: typeof value.cwd === "string" ? value.cwd : "",
-    host: value.host === "app" ? "app" : "cli",
     connectedAt: Number.isFinite(value.connectedAt) ? value.connectedAt : null,
     lastActivityAt: Number.isFinite(value.lastActivityAt) ? value.lastActivityAt : null,
     busy: typeof value.busy === "boolean" ? value.busy : null,

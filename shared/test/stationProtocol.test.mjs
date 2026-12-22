@@ -95,8 +95,8 @@ describe("station frames", () => {
 
 describe("summaries", () => {
   test("session summary fills safe defaults", () => {
-    assert.deepEqual(normalizeSessionSummary({ sessionId: "s", host: "weird", pendingApprovals: -1, busy: "yes" }), {
-      sessionId: "s", title: "", cwd: "", host: "cli", connectedAt: null, lastActivityAt: null,
+    assert.deepEqual(normalizeSessionSummary({ sessionId: "s", host: "app", pendingApprovals: -1, busy: "yes" }), {
+      sessionId: "s", title: "", cwd: "", connectedAt: null, lastActivityAt: null,
       busy: null, pendingApprovals: 0, pendingForms: 0,
     });
   });

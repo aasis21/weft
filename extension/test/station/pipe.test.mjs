@@ -119,7 +119,7 @@ test("an authenticated client is welcomed, exchanges frames and says bye on clos
   client.start();
   await waitFor(() => client.connected, "welcome");
   const session = s.sessions[0];
-  assert.deepEqual(session.connection.hello, { sessionId: "abc", host: "app", cwd: "C:\\x", pid: 42, title: "T", launchToken: "tok_0123456789abcdef", version: "1" });
+  assert.deepEqual(session.connection.hello, { sessionId: "abc", cwd: "C:\\x", pid: 42, title: "T", launchToken: "tok_0123456789abcdef", version: "1" });
   assert.ok(client.send({ t: PIPE_FRAME.META, busy: true }));
   await waitFor(() => session.frames.length, "meta");
   assert.equal(session.frames[0].busy, true);
