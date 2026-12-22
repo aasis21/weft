@@ -7,7 +7,8 @@ import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  checkCopilotSetup, closeLaunchedConsole, diagnoseCopilotLaunch, findExtensionFailure, launchMarkerOf,
+  checkCopilotSetup, closeLaunchedConsole, diagnoseCopilotLaunch, diagnoseLaunchedCopilot, findExtensionFailure,
+  findLaunchedConsole, launchMarkerOf,
 } from "../src/copilotHealth.mjs";
 
 // Copied from real Copilot CLI 1.0.129 process logs (paths shortened): the debug-level
@@ -53,6 +54,46 @@ test("a launch is diagnosed only from Copilot processes started since it was dis
   assert.equal(finding.plugin, "wt-agent-hooks");
   assert.match(finding.message, /"wt-agent-hooks"/);
   assert.doesNotMatch(finding.message, /WindowsApps|Program Files/, "no file paths reach the phone");
+});
+
+test("Station's launch diagnosis reads logs asynchronously and explains an exit only once Copilot is gone", async (t) => {
+  const home = copilotHome(t);
+  const dispatchedAt = Date.now() - 60_000;
+  // Copied from a real Copilot CLI 1.0.129 log that closed 9 s after a phone resume.
+  writeLog(home, `process-${dispatchedAt + 2_000}-62184.log`, [
+    String.raw`2026-12-22T19:46:18.353Z [ERROR] [rust:copilot_runtime::protocol::jsonrpc::method_invoker] failed to roll back session telemetry preparation {"error":"Standalone managed telemetry preparation failed: SDK connection closed"}`,
+    String.raw`2026-12-22T19:46:18.359Z [ERROR] [shutdown] Failed dispose: cliRuntimeCompleteShutdown (53ms): Error: SDK stop: Shared cleanup and SDK close: Runtime host close: runtime host connection close failed: runtime host shutdown failed: stop failed: RPC error -32000: SERVER_SHUTTING_DOWN`,
+  ].join("\n"), dispatchedAt + 11_000);
+  assert.equal(await diagnoseLaunchedCopilot({ since: dispatchedAt, home }), null, "a running Copilot is not judged by shutdown lines");
+  const shutdown = await diagnoseLaunchedCopilot({ since: dispatchedAt, home, exited: true });
+  assert.equal(shutdown.cause, "copilot-shutdown");
+  assert.doesNotMatch(shutdown.message, /SERVER_SHUTTING_DOWN|rust:|\\/, "no log text reaches the phone");
+
+  writeLog(home, `process-${dispatchedAt + 1_000}-7.log`,
+    "Error: Session 732decd3 is in use by another Copilot process. Resuming it here would interleave both processes' writes.", dispatchedAt + 1_000);
+  assert.equal((await diagnoseLaunchedCopilot({ since: dispatchedAt, home, exited: true })).cause, "session-in-use");
+
+  writeLog(home, `process-${dispatchedAt + 3_000}-8.log`, LOADER_LINE, dispatchedAt + 3_000);
+  assert.equal((await diagnoseLaunchedCopilot({ since: dispatchedAt, home })).cause, "extensions-unavailable",
+    "the extension failure is found while Copilot still runs");
+  assert.equal(await diagnoseLaunchedCopilot({ since: dispatchedAt, home: join(home, "missing") }), null);
+});
+
+test("finding a launched console runs one asynchronous query for that marker only", async () => {
+  const scripts = [];
+  const exec = async (_command, args) => {
+    scripts.push(Buffer.from(args.at(-1), "base64").toString("utf16le"));
+    return { stdout: "120 345\r\n" };
+  };
+  assert.deepEqual(await findLaunchedConsole(MARKER, { platform: "win32", exec }), { consolePid: 120, copilotPid: 345 });
+  assert.match(scripts[0], new RegExp(MARKER.replaceAll(".", "\\.")));
+  assert.match(scripts[0], /conhost\.exe/, "the console host is not Copilot");
+  assert.deepEqual(await findLaunchedConsole(MARKER, { platform: "win32", exec: async () => ({ stdout: "0 0" }) }),
+    { consolePid: 0, copilotPid: 0 });
+  assert.equal(await findLaunchedConsole(MARKER, { platform: "win32", exec: async () => { throw new Error("timeout"); } }), null);
+  assert.equal(await findLaunchedConsole("x'; Remove-Item C:\\ #", { platform: "win32", exec }), null);
+  assert.equal(await findLaunchedConsole(MARKER, { platform: "darwin", exec }), null);
+  assert.equal(scripts.length, 1);
 });
 
 test("only a Weft launch script name is accepted as a launch marker", () => {

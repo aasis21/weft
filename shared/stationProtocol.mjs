@@ -82,7 +82,8 @@ export const STATION_TIMING = Object.freeze({
   RECONNECT_MAX_FOREGROUND_MS: 60_000,
   // Coalesce session-list changes before sending "sessions".
   SESSIONS_DEBOUNCE_MS: 250,
-  LAUNCH_DIAGNOSE_AFTER_MS: 30_000,
+  // Station checks a pending launch this often: did its Copilot exit, or do its logs explain why it cannot connect?
+  LAUNCH_POLL_MS: 2_000,
   LAUNCH_TOKEN_TTL_MS: 120_000,
 });
 

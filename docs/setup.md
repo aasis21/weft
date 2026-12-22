@@ -186,9 +186,11 @@ session. From the terminal, `weft access` shows the policy and `weft access add 
 shares a folder.
 The phone can start Copilot in a folder with **Start** on, or resume a saved session whose
 folder is shown. Station launches Copilot in a new terminal with a one-time launch token
-and reports **connected** when that session dials in. If nothing dials in within 30 s,
-Station checks Copilot's logs for a known cause, closes the console it opened and reports
-the reason; otherwise the request times out after 2 minutes.
+and reports **connected** when that session dials in. Until then it checks every 2 s: if
+Copilot exits or its window is closed first, the phone is told within seconds, with the cause
+from Copilot's logs when known. If the logs show Copilot running without extensions, Station
+closes the console it opened and reports the reason; otherwise the request times out after
+2 minutes.
 
 While the phone is disconnected, sessions send nothing. Each session keeps its catch-up
 events on disk (`~/.weft/session-streams/`), so when the phone reconnects it gets a

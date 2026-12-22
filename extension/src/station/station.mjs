@@ -138,7 +138,7 @@ export function createStation({
     foregroundSilenceMs: STATION_TIMING.PHONE_FOREGROUND_SILENCE_MS,
     leaseMs: STATION_TIMING.LEASE_MS,
     sessionsDebounceMs: STATION_TIMING.SESSIONS_DEBOUNCE_MS,
-    diagnoseAfterMs: STATION_TIMING.LAUNCH_DIAGNOSE_AFTER_MS,
+    launchPollMs: STATION_TIMING.LAUNCH_POLL_MS,
     tokenTtlMs: STATION_TIMING.LAUNCH_TOKEN_TTL_MS,
     policyDebounceMs: 150,
     // After a Station start, sessions redial within 0.5-5 s; answer a phone hello once they are back.
@@ -258,11 +258,10 @@ export function createStation({
     ...(launchSession ? { launch: launchSession } : {}),
     ...(diagnoseLaunch ? { diagnose: diagnoseLaunch } : {}),
     ...(closeLaunchConsole ? { closeConsole: closeLaunchConsole } : {}),
-    diagnoseAfterMs: t.diagnoseAfterMs,
+    pollMs: t.launchPollMs,
     tokenTtlMs: t.tokenTtlMs,
     log: (event, fields, level) => safeLog(event, fields, level),
     onUpdate: (update) => {
-      if (update.state !== LAUNCH_STATE.LAUNCHING) safeLog("launch.result", { state: update.state, reason: update.reason ?? undefined });
       void sendLaunch(update);
     },
   });

@@ -15,6 +15,10 @@ jobs:
       matrix:
         os: [windows-latest, windows-11-arm, macos-latest, macos-15-intel]
         node: ["20", "24"]
+        exclude:
+          # GitHub often cannot acquire hosted macOS arm64 runners, so that OS runs one job (Node 24).
+          - os: macos-latest
+            node: "20"
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:

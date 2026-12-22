@@ -61,7 +61,7 @@ export declare const STATION_TIMING: {
   readonly WATCH_RENEW_MS: number;
   readonly RECONNECT_MAX_FOREGROUND_MS: number;
   readonly SESSIONS_DEBOUNCE_MS: number;
-  readonly LAUNCH_DIAGNOSE_AFTER_MS: number;
+  readonly LAUNCH_POLL_MS: number;
   readonly LAUNCH_TOKEN_TTL_MS: number;
 };
 

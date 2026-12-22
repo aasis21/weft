@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // What Weft can learn about Copilot itself, from the laptop: why a phone-launched session never
-// reported in, how to close the console it left behind, and what `weft doctor` should flag.
+// reported in, which console it opened, how to close that console, and what `weft doctor` should flag.
 // Weft runs as a Copilot extension, so anything that stops Copilot loading extensions stops Weft.
 import { execFile } from "node:child_process";
 import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { open as openAsync, readdir as readdirAsync, stat as statAsync } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -22,6 +23,13 @@ const LAUNCH_MARKER = /^weft-launch-\d+-[0-9a-f-]{36}\.(cmd|sh)$/;
 // any extension. The loader's ERROR is in the default log; the reconciliation WARNING only at debug.
 const EXTENSION_LOAD_FAILURE = /extension host reconciliation failed|rt_customization_loader::loader\] Failed to parse plugin manifest/i;
 const UNREADABLE_PLUGIN = /plugin manifest for \\?"([^"\\]+)\\?"/i;
+// Copilot 1.0.129's SessionInUseError and its resume-time "already in use" errors.
+const SESSION_IN_USE = /is in use by another (Copilot )?process|Session \S+ is already in use/i;
+// Observed in Copilot 1.0.129 when it closed seconds after start, before loading extensions.
+const SHUTDOWN_FAILURE = /\[shutdown\] Failed dispose|runtime host shutdown failed/i;
+
+export const COPILOT_EXITED_MESSAGE = "Copilot closed on the laptop before it connected to Weft. "
+  + "Try again, or check its terminal on the laptop.";
 
 export function copilotHome(env = process.env) {
   return env.COPILOT_HOME || join(homedir(), ".copilot");
@@ -53,22 +61,57 @@ function recentProcessLogs(home, since, limit = LOGS_PER_DIAGNOSIS) {
   const dir = join(home, "logs");
   let names;
   try {
-    names = readdirSync(dir).filter((name) => /^process-.*\.log$/.test(name));
+    names = readdirSync(dir);
   } catch {
     return [];
   }
-  return names
-    .map((name) => {
-      try {
-        const info = statSync(join(dir, name));
-        return { file: join(dir, name), modifiedAt: info.mtimeMs, startedAt: logStartedAt(name, info) };
-      } catch {
-        return null;
-      }
-    })
+  return selectRecentLogs(processLogNames(names).map((name) => {
+    try {
+      return logEntry(dir, name, statSync(join(dir, name)));
+    } catch {
+      return null;
+    }
+  }), since, limit);
+}
+
+async function recentProcessLogsAsync(home, since, limit = LOGS_PER_DIAGNOSIS) {
+  const dir = join(home, "logs");
+  let names;
+  try {
+    names = await readdirAsync(dir);
+  } catch {
+    return [];
+  }
+  const entries = await Promise.all(processLogNames(names)
+    .map((name) => statAsync(join(dir, name)).then((info) => logEntry(dir, name, info), () => null)));
+  return selectRecentLogs(entries, since, limit);
+}
+
+function processLogNames(names) {
+  return names.filter((name) => /^process-.*\.log$/.test(name));
+}
+
+function logEntry(dir, name, info) {
+  return { file: join(dir, name), modifiedAt: info.mtimeMs, startedAt: logStartedAt(name, info) };
+}
+
+function selectRecentLogs(entries, since, limit) {
+  return entries
     .filter((item) => item && item.modifiedAt >= since && item.startedAt >= since - LOG_START_SLACK_MS)
     .sort((a, b) => b.startedAt - a.startedAt)
     .slice(0, limit);
+}
+
+async function readHeadAsync(file, limit = LOG_READ_LIMIT_BYTES) {
+  const handle = await openAsync(file, "r");
+  try {
+    const { size } = await handle.stat();
+    const buffer = Buffer.alloc(Math.min(limit, size));
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+    return buffer.subarray(0, bytesRead).toString("utf8");
+  } finally {
+    await handle.close();
+  }
 }
 
 /** The definitive "Copilot could not load extensions" failure in one log's text, or null. */
@@ -86,6 +129,16 @@ export function extensionFailureMessage(plugin) {
       + "Check the newest log in ~/.copilot/logs, then try again.";
 }
 
+function extensionFinding(plugin, startedAt) {
+  return {
+    reason: "launch-failed",
+    cause: "extensions-unavailable",
+    plugin,
+    startedAt,
+    message: extensionFailureMessage(plugin),
+  };
+}
+
 /**
  * Why a launch made at `since` never reported in, when Copilot's own logs say so. Any Copilot
  * process started since then is evidence: extension loading fails machine-wide, not per session.
@@ -100,17 +153,46 @@ export function diagnoseCopilotLaunch({ since, home = copilotHome(), limit = LOG
       continue;
     }
     const failure = findExtensionFailure(text);
-    if (failure) {
-      return {
-        reason: "launch-failed",
-        cause: "extensions-unavailable",
-        plugin: failure.plugin,
-        startedAt,
-        message: extensionFailureMessage(failure.plugin),
+    if (failure) return extensionFinding(failure.plugin, startedAt);
+  }
+  return null;
+}
+
+/**
+ * Station's non-blocking diagnosis of a pending launch, run on every launch poll. Without `exited`
+ * only the extension-loading failure counts (Copilot is still running). Once the launched Copilot
+ * has exited, its log may also say it found the session open elsewhere or failed while shutting
+ * down. Messages carry no paths or log text. Returns null when nothing definitive was found.
+ */
+export async function diagnoseLaunchedCopilot({ since, exited = false, home = copilotHome(), limit = LOGS_PER_DIAGNOSIS } = {}) {
+  let inUse = null;
+  let shutdown = null;
+  for (const { file, startedAt } of await recentProcessLogsAsync(home, since, limit)) {
+    let text;
+    try {
+      text = await readHeadAsync(file);
+    } catch {
+      continue;
+    }
+    const failure = findExtensionFailure(text);
+    if (failure) return extensionFinding(failure.plugin, startedAt);
+    if (!exited) continue;
+    if (!inUse && SESSION_IN_USE.test(text)) {
+      inUse = {
+        reason: "launch-failed", cause: "session-in-use", startedAt,
+        message: "Copilot closed on the laptop because this session is open in another Copilot window. "
+          + "Close it there, then try again.",
+      };
+    }
+    if (!shutdown && SHUTDOWN_FAILURE.test(text)) {
+      shutdown = {
+        reason: "launch-failed", cause: "copilot-shutdown", startedAt,
+        message: "Copilot closed on the laptop seconds after starting, before it connected to Weft "
+          + "(its log ends with a shutdown error). Try again; if it keeps happening, check the newest log in ~/.copilot/logs.",
       };
     }
   }
-  return null;
+  return inUse ?? shutdown;
 }
 
 /** The launch script's file name: the only handle Station has on a visible terminal launch. */
@@ -135,14 +217,41 @@ $order = $ids.ToArray(); [array]::Reverse($order)
 foreach ($id in $order) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue }
 $order.Count`;
   try {
-    const { stdout } = await exec("powershell.exe",
-      ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
-      { windowsHide: true, timeout: 20_000, encoding: "utf8" });
-    const stopped = Number.parseInt(String(stdout).trim(), 10);
+    const stopped = Number.parseInt(await runPowerShell(script, exec), 10);
     return Number.isSafeInteger(stopped) && stopped > 0 ? { ok: true, stopped } : { ok: false, reason: "not-found" };
   } catch (error) {
     return { ok: false, reason: error?.code ?? "failed" };
   }
+}
+
+/**
+ * The console a Windows launch opened (the cmd.exe running the launch script) and the Copilot it
+ * started (that cmd's child other than its console host), so Station can watch both cheaply by
+ * process id. One asynchronous query. Returns { consolePid, copilotPid } (0 when absent), or null
+ * when the query failed or this is not Windows.
+ */
+export async function findLaunchedConsole(marker, { platform = process.platform, exec = execFileAsync } = {}) {
+  if (!LAUNCH_MARKER.test(String(marker ?? "")) || platform !== "win32") return null;
+  const script = `$all = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,CommandLine)
+$console = @($all | Where-Object { $_.Name -eq 'cmd.exe' -and $_.CommandLine -and $_.CommandLine.Contains('${marker}') -and -not $_.CommandLine.Contains('.broker.cmd') }) | Select-Object -First 1
+if (-not $console) { '0 0' } else {
+  $child = @($all | Where-Object { $_.ParentProcessId -eq $console.ProcessId -and $_.Name -ne 'conhost.exe' -and $_.Name -ne 'OpenConsole.exe' }) | Select-Object -First 1
+  "$($console.ProcessId) $(if ($child) { $child.ProcessId } else { 0 })"
+}`;
+  try {
+    const [consolePid, copilotPid] = (await runPowerShell(script, exec)).split(/\s+/).map((value) => Number.parseInt(value, 10));
+    if (!Number.isSafeInteger(consolePid) || !Number.isSafeInteger(copilotPid)) return null;
+    return { consolePid, copilotPid };
+  } catch {
+    return null;
+  }
+}
+
+async function runPowerShell(script, exec) {
+  const { stdout } = await exec("powershell.exe",
+    ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
+    { windowsHide: true, timeout: 20_000, encoding: "utf8" });
+  return String(stdout).trim();
 }
 
 function readJson(file) {

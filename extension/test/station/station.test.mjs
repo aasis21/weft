@@ -493,9 +493,9 @@ test("resume launches a saved session from an allowed folder; resuming a connect
 test("a launch that never dials in is diagnosed, its console closed, and the phone told why", async () => {
   const closed = [];
   const h = await harness({
-    timing: { diagnoseAfterMs: 30, tokenTtlMs: 5_000 },
+    timing: { launchPollMs: 30, tokenTtlMs: 5_000 },
     launchSession: async () => ({ ok: true, launchMarker: "weft-launch-1-00000000-0000-0000-0000-000000000000.cmd" }),
-    diagnoseLaunch: () => ({ cause: "extensions-unavailable", message: "Copilot could not load extensions." }),
+    diagnoseLaunch: async () => ({ cause: "extensions-unavailable", message: "Copilot could not load extensions." }),
     closeLaunchConsole: async (marker) => { closed.push(marker); return { ok: true }; },
   });
   const phone = await helloPhone(h);
@@ -508,13 +508,33 @@ test("a launch that never dials in is diagnosed, its console closed, and the pho
 
 test("a launch with no diagnosis times out when its token expires", async () => {
   const h = await harness({
-    timing: { diagnoseAfterMs: 10, tokenTtlMs: 60 },
+    timing: { launchPollMs: 10, tokenTtlMs: 60 },
     launchSession: async () => ({ ok: true, launchMarker: null }),
-    diagnoseLaunch: () => null,
+    diagnoseLaunch: async () => null,
   });
   const phone = await helloPhone(h);
   await phone.channel.send(stationStart({ requestId: "r1", folder: h.folder }));
   await waitFor(() => phone.frames(STATION_FRAME.LAUNCH).find((frame) => frame.state === LAUNCH_STATE.TIMEOUT), "timeout");
+});
+
+test("a resumed Copilot that exits before dialling in fails at once, long before the token expires", async () => {
+  let h;
+  const sessionsApi = { readSession: async (sessionId) => ({ sessionId, cwd: h.folder }), listSessions: async () => [] };
+  let exited = false;
+  h = await harness({
+    sessionsApi,
+    timing: { launchPollMs: 20, tokenTtlMs: 60_000 },
+    launchSession: async () => {
+      setTimeout(() => { exited = true; }, 50);
+      return { ok: true, launchMarker: null, exited: async () => exited };
+    },
+    diagnoseLaunch: async () => null,
+  });
+  const phone = await helloPhone(h);
+  await phone.channel.send(stationResume({ requestId: "r1", sessionId: "saved-1" }));
+  const failed = await waitFor(() => phone.frames(STATION_FRAME.LAUNCH).find((frame) => frame.state === LAUNCH_STATE.FAILED), "failed");
+  assert.equal(failed.reason, "copilot-exited");
+  assert.match(failed.message, /Copilot closed on the laptop before it connected to Weft/);
 });
 
 test("ping is answered with pong", async () => {

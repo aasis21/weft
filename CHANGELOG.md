@@ -5,8 +5,10 @@ with the Weft extension and mobile app.
 
 ## Unreleased
 
-## 0.3.6
+## 0.3.7
 
+- Fixed: when a Start or Resume from the phone opened Copilot on the laptop and Copilot closed again before connecting (or its window was closed), the phone waited the full 2 minutes and then said the launch timed out. Station now notices within a few seconds and the phone shows "Copilot closed on the laptop before it connected to Weft", with the cause when Copilot's log names one (no extensions loaded, the session is open in another Copilot window, or a shutdown error during startup). The check runs in the background and never blocks Station.
+- Changed: Copilot running without extensions after a phone launch is now reported as soon as its log shows it, instead of after 30 seconds. The Station log records whether each launch was a start or a resume, which session a resume targeted, and `launch.copilot_exited` when Copilot exits early.
 - Fixed: Station could freeze for up to a minute when the laptop's network dropped, so the watchdog restarted it and the phone stayed disconnected for about ten minutes. Station no longer waits on Windows while it checks for network changes, reads Copilot's session list or writes its log, status and tunnel files. A check that hangs is skipped and logged, and Station keeps running. `weft logs` now also shows slow operations, event-loop delays with the operation most likely behind them, and how long each startup phase took.
 
 ## 0.3.5

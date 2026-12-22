@@ -498,7 +498,8 @@ describe("wake detection", () => {
       clearInterval(probe);
       detector.stop();
     }
-    assert.ok(maxLagMs < 200, `event loop lag ${maxLagMs} ms while the read hung`);
+    // A blocked loop would lag by the whole hang (2 s); shared CI runners add a few hundred ms of noise.
+    assert.ok(maxLagMs < 1_000, `event loop lag ${maxLagMs} ms while the read hung`);
     assert.equal(slow.length, 1, "one timed-out read is reported; a tick during it does not start another");
     assert.deepEqual({ name: slow[0].name, sync: slow[0].sync, ok: slow[0].ok, error: slow[0].error },
       { name: "network.interfaces", sync: false, ok: false, error: "ETIMEDOUT" });

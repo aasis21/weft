@@ -241,8 +241,9 @@ and [`docs/design/0.3.0-lld.md`](docs/design/0.3.0-lld.md).
   and the approvals for phone-started sessions. Sessions outside the folders are hidden.
   Station filters what it sends and refuses requests the policy does not allow.
 - **Launches with a token.** Start and Resume from the phone open Copilot in a terminal with
-  a one-time launch token; the new session returns it when it dials in. After 30 s without
-  it, Station diagnoses the launch and reports the reason.
+  a one-time launch token; the new session returns it when it dials in. If Copilot exits
+  first, the phone hears within seconds; if Copilot's logs show why it cannot connect,
+  Station reports the reason.
 - **Self-healing.** Station restarts after crashes and hangs, rechecks the connection after
   sleep and network changes, and restarts a stale tunnel host on the same URL. It names the
   states it cannot fix alone (`auth-required`, `needs-new-qr`). See

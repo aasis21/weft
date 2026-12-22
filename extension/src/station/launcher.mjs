@@ -6,17 +6,25 @@
 // pipe hello returns it and Station binds it to the phone's request:
 //
 //   launching ─ hello with the token ─▶ connected
-//       │ after LAUNCH_DIAGNOSE_AFTER_MS without it: Copilot's logs explain why
-//       ├─ cause found ─▶ close the console, failed{reason, message}
-//       └─ none ─▶ token expires after LAUNCH_TOKEN_TTL_MS ─▶ timeout
+//       │ every LAUNCH_POLL_MS without it (asynchronous checks only):
+//       ├─ the launched Copilot exited (or its console closed) ─▶ failed{copilot-exited, message}
+//       ├─ Copilot's logs say it loaded no extensions ─▶ close the console, failed{reason, message}
+//       └─ neither ─▶ token expires after LAUNCH_TOKEN_TTL_MS ─▶ timeout
 import { spawn as childSpawn } from "node:child_process";
 import { closeSync, openSync, unlinkSync, writeFileSync } from "node:fs";
+import { unlink as unlinkAsync } from "node:fs/promises";
 import { randomBytes, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LAUNCH_STATE, STATION_TIMING } from "@aasis21/weft-shared";
-import { closeLaunchedConsole, diagnoseCopilotLaunch, launchMarkerOf } from "../copilotHealth.mjs";
+import {
+  closeLaunchedConsole, COPILOT_EXITED_MESSAGE, diagnoseLaunchedCopilot, findLaunchedConsole, launchMarkerOf,
+} from "../copilotHealth.mjs";
 import { timeBlocking } from "../slowOperations.mjs";
+import { isPidAlive } from "../weftHome.mjs";
+
+/** A Windows console lookup is a PowerShell query; a launch tries it this many times at most. */
+const CONSOLE_LOOKUPS = 4;
 
 export function detectTerminal(env = process.env, platform = process.platform) {
   if (platform === "win32") return env.WT_SESSION ? "windows-terminal" : "windows-console";
@@ -33,7 +41,8 @@ export function createLaunchToken() {
 
 /**
  * Spawn Copilot in `cwd`. `resumeSessionId` resumes a saved session; otherwise a fresh one starts
- * (named only when `name` is given). Returns { ok, pid, launchMarker } or { ok: false, error }.
+ * (named only when `name` is given). Returns { ok, pid, launchMarker, exited } or { ok: false, error },
+ * where `exited()` resolves true once the launched Copilot is gone (asynchronous checks only).
  */
 export async function launchCopilotSession({
   cwd,
@@ -46,6 +55,8 @@ export async function launchCopilotSession({
   env: baseEnv = process.env,
   copilotExecutable = "copilot",
   log = () => {},
+  findConsole = findLaunchedConsole,
+  isAlive = isPidAlive,
 } = {}) {
   if (!cwd) return { ok: false, error: "A folder is required." };
   if (typeof launchToken !== "string" || !launchToken) return { ok: false, error: "A launch token is required." };
@@ -60,18 +71,23 @@ export async function launchCopilotSession({
     if (mode === "allow-all") copilotArgs.push("--allow-all");
     const env = { ...baseEnv, WEFT_LAUNCH_TOKEN: launchToken };
     const terminal = detectTerminal(baseEnv, platform);
-    log("launch.requested", { terminal: terminal ?? "direct" });
+    log("launch.requested", {
+      terminal: terminal ?? "direct", kind: resumeSessionId ? "resume" : "start", sessionId: resumeSessionId ?? undefined,
+    });
     const launch = timeBlocking("launch.prepare", () => buildLaunch({ terminal, cwd, copilotArgs, launchToken, platform, copilotExecutable }));
     if (launch.launcherFile) cleanup.push(launch.launcherFile);
     if (launch.brokerFile) cleanup.push(launch.brokerFile);
     const child = timeBlocking("launch.spawn", () => spawnFn(launch.command, launch.args, { cwd, env, detached: true, stdio: "ignore", shell: false }));
+    const childExited = terminal === null ? watchChildExit(child) : null;
     await waitForSpawn(child, terminal !== null);
     log("launch.broker_confirmed", { terminal: terminal ?? "direct", elapsedMs: Date.now() - startedAt });
     child?.unref?.();
+    const launchMarker = launch.launcherFile ? launchMarkerOf(launch.launcherFile) : null;
     return {
       ok: true,
       pid: terminal === null && Number.isInteger(child?.pid) && child.pid > 0 ? child.pid : null,
-      launchMarker: launch.launcherFile ? launchMarkerOf(launch.launcherFile) : null,
+      launchMarker,
+      exited: childExited ?? watchLauncherExit({ exitFile: launch.exitFile, launchMarker, platform, findConsole, isAlive }),
     };
   } catch (err) {
     log("launch.failed", { code: err?.code ?? err?.name ?? "Error", elapsedMs: Date.now() - startedAt }, "error");
@@ -84,6 +100,41 @@ export async function launchCopilotSession({
     }
     return { ok: false, error: err?.message ?? String(err) };
   }
+}
+
+// A direct launch's child is Copilot itself (its forerunner waits for the relaunched process).
+function watchChildExit(child) {
+  let exited = false;
+  child?.once?.("exit", () => { exited = true; });
+  return async () => exited || (Number.isInteger(child?.exitCode) || Boolean(child?.signalCode));
+}
+
+/**
+ * A terminal launch is gone once its script recorded Copilot's exit (the console stays open). On
+ * Windows, where an npm-installed `copilot.cmd` never returns to the script, Station also finds the
+ * console and the Copilot it started once, then checks their process ids.
+ */
+function watchLauncherExit({ exitFile, launchMarker, platform, findConsole, isAlive }) {
+  let consolePid = 0;
+  let copilotPid = 0;
+  let lookups = 0;
+  let consoleWithoutCopilot = 0;
+  return async () => {
+    // Removing the exit file both detects it and cleans it up.
+    if (exitFile && await unlinkAsync(exitFile).then(() => true, (error) => error?.code !== "ENOENT")) return true;
+    if (copilotPid > 0) return !isAlive(copilotPid);
+    if (consolePid > 0 && !isAlive(consolePid)) return true;
+    if (platform !== "win32" || !launchMarker || lookups >= CONSOLE_LOOKUPS) return false;
+    lookups += 1;
+    const found = await findConsole(launchMarker, { platform });
+    if (!found?.consolePid) return false; // a Windows Terminal tab can take seconds to open
+    consolePid = found.consolePid;
+    copilotPid = found.copilotPid;
+    if (copilotPid > 0) return false;
+    // The console runs nothing: Copilot already exited. Seen twice so a console still starting it is not mistaken.
+    consoleWithoutCopilot += 1;
+    return consoleWithoutCopilot >= 2;
+  };
 }
 
 function waitForSpawn(child, waitForExit = false) {
@@ -130,54 +181,58 @@ function shSingleQuote(value) {
 
 // Terminal brokers (Windows Terminal, Terminal.app, gnome-terminal-server) start tabs under their
 // own captured environment, so the launch token is re-established inside the new shell by a
-// throwaway launcher script. Its file name is also the handle used to close a failed launch.
+// throwaway launcher script. Its file name is also the handle used to close a failed launch. When
+// Copilot exits, the script creates `<script>.exit` so Station learns it without a process query.
 function writeLauncherScript({ platform, launchToken, cwd, copilotArgs, copilotExecutable = "copilot" }) {
   const isWindows = platform === "win32";
   const file = join(tmpdir(), `weft-launch-${process.pid}-${randomUUID()}.${isWindows ? "cmd" : "sh"}`);
+  const exitFile = `${file}.exit`;
   const body = isWindows
     ? "@echo off\r\n" +
       "setlocal DisableDelayedExpansion\r\n" +
       `set "WEFT_LAUNCH_TOKEN=${cmdSetValue(launchToken)}"\r\n` +
       `cd /d "${cmdSetValue(cwd)}"\r\n` +
-      `${cmdArg(copilotExecutable)} ${copilotArgs.map(cmdArg).join(" ")}\r\n`
+      `${cmdArg(copilotExecutable)} ${copilotArgs.map(cmdArg).join(" ")}\r\n` +
+      `type nul > "${cmdSetValue(exitFile)}"\r\n`
     : "#!/bin/bash\n" +
       `export WEFT_LAUNCH_TOKEN=${shSingleQuote(launchToken)}\n` +
       `cd ${shSingleQuote(cwd)}\n` +
-      `exec ${shSingleQuote(copilotExecutable)} ${copilotArgs.map(shSingleQuote).join(" ")}\n`;
+      `${shSingleQuote(copilotExecutable)} ${copilotArgs.map(shSingleQuote).join(" ")}\n` +
+      `: > ${shSingleQuote(exitFile)}\n`;
   const fd = openSync(file, "wx", isWindows ? 0o600 : 0o700);
   try {
     writeFileSync(fd, body, "utf8");
   } finally {
     closeSync(fd);
   }
-  return file;
+  return { launcherFile: file, exitFile };
 }
 
 function buildLaunch({ terminal, cwd, copilotArgs, launchToken, platform = process.platform, copilotExecutable = "copilot" }) {
   const script = () => writeLauncherScript({ platform, launchToken, cwd, copilotArgs, copilotExecutable });
   if (terminal === "windows-terminal") {
-    const launcherFile = script();
-    return { command: "wt.exe", args: ["new-tab", "--startingDirectory", cwd, "cmd.exe", "/k", launcherFile], launcherFile };
+    const { launcherFile, exitFile } = script();
+    return { command: "wt.exe", args: ["new-tab", "--startingDirectory", cwd, "cmd.exe", "/k", launcherFile], launcherFile, exitFile };
   }
   if (terminal === "windows-console") {
-    const launcherFile = script();
+    const { launcherFile, exitFile } = script();
     const brokerFile = `${launcherFile}.broker.cmd`;
     writeFileSync(brokerFile, `@echo off\r\nstart "" "%ComSpec%" /d /k "${cmdSetValue(launcherFile)}"\r\n`, { flag: "wx", mode: 0o600 });
-    return { command: process.env.ComSpec || "cmd.exe", args: ["/d", "/c", brokerFile], launcherFile, brokerFile };
+    return { command: process.env.ComSpec || "cmd.exe", args: ["/d", "/c", brokerFile], launcherFile, exitFile, brokerFile };
   }
   if (terminal === "macos-terminal") {
-    const launcherFile = script();
+    const { launcherFile, exitFile } = script();
     const appleScript = [
       "on run argv",
       "set launcher to item 1 of argv",
       "tell application \"Terminal\" to do script \"bash \" & quoted form of launcher",
       "end run",
     ].join("\n");
-    return { command: "osascript", args: ["-e", appleScript, launcherFile], launcherFile };
+    return { command: "osascript", args: ["-e", appleScript, launcherFile], launcherFile, exitFile };
   }
   if (terminal === "gnome-terminal") {
-    const launcherFile = script();
-    return { command: "gnome-terminal", args: [`--working-directory=${cwd}`, "--", "bash", launcherFile], launcherFile };
+    const { launcherFile, exitFile } = script();
+    return { command: "gnome-terminal", args: [`--working-directory=${cwd}`, "--", "bash", launcherFile], launcherFile, exitFile };
   }
   return { command: copilotExecutable, args: copilotArgs };
 }
@@ -189,9 +244,9 @@ function buildLaunch({ terminal, cwd, copilotArgs, launchToken, platform = proce
 export function createLauncher({
   onUpdate = () => {},
   launch = launchCopilotSession,
-  diagnose = diagnoseCopilotLaunch,
+  diagnose = diagnoseLaunchedCopilot,
   closeConsole = closeLaunchedConsole,
-  diagnoseAfterMs = STATION_TIMING.LAUNCH_DIAGNOSE_AFTER_MS,
+  pollMs = STATION_TIMING.LAUNCH_POLL_MS,
   tokenTtlMs = STATION_TIMING.LAUNCH_TOKEN_TTL_MS,
   now = Date.now,
   log = () => {},
@@ -202,10 +257,16 @@ export function createLauncher({
   },
   clearTimer = (handle) => clearTimeout(handle),
 } = {}) {
-  const pending = new Map(); // launchToken -> { requestId, startedAt, launchMarker, timers, prompt }
+  // launchToken -> { requestId, kind, resumeSessionId, startedAt, launchMarker, exited, timers, pollTimer, prompt }
+  const pending = new Map();
   let stopped = false;
 
-  function report(update) {
+  function report(update, { kind, resumeSessionId = null } = {}) {
+    if (update.state !== LAUNCH_STATE.LAUNCHING) {
+      log("launch.result", {
+        kind, state: update.state, reason: update.reason ?? undefined, sessionId: update.sessionId ?? resumeSessionId ?? undefined,
+      }, update.state === LAUNCH_STATE.CONNECTED ? "info" : "warn");
+    }
     try {
       onUpdate(update);
     } catch {
@@ -218,24 +279,50 @@ export function createLauncher({
     if (!entry) return null;
     pending.delete(token);
     for (const timer of entry.timers) clearTimer(timer);
-    report({ requestId: entry.requestId, ...update });
+    if (entry.pollTimer) clearTimer(entry.pollTimer);
+    entry.pollTimer = null;
+    report({ requestId: entry.requestId, ...update }, entry);
     return entry;
   }
 
-  async function diagnoseLater(token) {
+  function schedulePoll(token) {
+    const entry = pending.get(token);
+    if (entry) entry.pollTimer = setTimer(() => poll(token), pollMs);
+  }
+
+  // One check at a time, each asynchronous: did the launched Copilot exit, or do its logs explain
+  // why it cannot connect? Stops once the launch binds, fails or times out.
+  async function poll(token) {
     const entry = pending.get(token);
     if (!entry) return;
+    entry.pollTimer = null;
+    let exited = false;
+    try {
+      exited = Boolean(await entry.exited?.());
+    } catch {
+      exited = false;
+    }
+    if (!pending.has(token)) return;
+    if (exited) log("launch.copilot_exited", { kind: entry.kind, elapsedMs: now() - entry.startedAt }, "warn");
     let cause = null;
     try {
-      cause = await timeBlocking("launch.diagnose", () => diagnose({ since: entry.startedAt }));
+      cause = await timeBlocking("launch.diagnose", () => diagnose({ since: entry.startedAt, exited }));
     } catch {
       cause = null;
     }
-    if (!cause || !pending.has(token)) return;
-    const reason = cause.cause ?? cause.reason ?? "launch-failed";
-    log("launch.diagnosed", { reason }, "warn");
-    if (entry.launchMarker) await Promise.resolve(closeConsole(entry.launchMarker)).catch(() => {});
-    finish(token, { state: LAUNCH_STATE.FAILED, reason, message: cause.message ?? null });
+    if (!pending.has(token)) return;
+    if (cause) log("launch.diagnosed", { reason: cause.cause ?? cause.reason ?? "launch-failed" }, "warn");
+    if (exited) {
+      finish(token, { state: LAUNCH_STATE.FAILED, reason: "copilot-exited", message: cause?.message ?? COPILOT_EXITED_MESSAGE });
+      return;
+    }
+    if (cause) {
+      // Copilot is running without Weft: close its console so it does not linger on the laptop.
+      if (entry.launchMarker) await Promise.resolve(closeConsole(entry.launchMarker)).catch(() => {});
+      finish(token, { state: LAUNCH_STATE.FAILED, reason: cause.cause ?? cause.reason ?? "launch-failed", message: cause.message ?? null });
+      return;
+    }
+    schedulePoll(token);
   }
 
   return {
@@ -244,14 +331,17 @@ export function createLauncher({
      * launch token once the console started or the launch failed.
      */
     async launch({ requestId, cwd, name = null, mode = "default", resumeSessionId = null, prompt = null }) {
+      const kind = resumeSessionId ? "resume" : "start";
       if (stopped) {
-        report({ requestId, state: LAUNCH_STATE.FAILED, reason: "station-stopping", message: "Station is shutting down." });
+        report({ requestId, state: LAUNCH_STATE.FAILED, reason: "station-stopping", message: "Station is shutting down." }, { kind, resumeSessionId });
         return null;
       }
       const token = createLaunchToken();
-      const entry = { requestId, startedAt: now(), launchMarker: null, timers: [], prompt };
+      const entry = {
+        requestId, kind, resumeSessionId, startedAt: now(), launchMarker: null, exited: null, timers: [], pollTimer: null, prompt,
+      };
       pending.set(token, entry);
-      report({ requestId, state: LAUNCH_STATE.LAUNCHING });
+      report({ requestId, state: LAUNCH_STATE.LAUNCHING }, entry);
       let result;
       try {
         result = await launch({ cwd, name, mode, resumeSessionId, launchToken: token, log });
@@ -264,7 +354,8 @@ export function createLauncher({
         return token;
       }
       entry.launchMarker = result.launchMarker ?? null;
-      entry.timers.push(setTimer(() => diagnoseLater(token), diagnoseAfterMs));
+      entry.exited = typeof result.exited === "function" ? result.exited : null;
+      schedulePoll(token);
       entry.timers.push(setTimer(() => {
         finish(token, {
           state: LAUNCH_STATE.TIMEOUT,

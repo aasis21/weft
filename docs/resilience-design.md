@@ -108,11 +108,14 @@ Control Center, and sends changes to the connected phone.
 ## Launches from the phone
 
 Station starts or resumes Copilot with a one-time launch token in `WEFT_LAUNCH_TOKEN`.
-When the new session dials in with that token, the phone gets `connected`. If nothing
-dials in within 30 s, Station reads Copilot's own logs for a known cause (for example
-Copilot loaded no extensions because a plugin manifest could not be read). If it finds
-one, it closes the console it opened and reports the reason; otherwise the request
-times out when the token expires (2 minutes). `weft doctor` runs the same checks.
+When the new session dials in with that token, the phone gets `connected`. Until then,
+Station checks the launch every 2 s without blocking. If the launched Copilot exits (or its
+window is closed) first, the phone gets `failed` with reason `copilot-exited` within seconds,
+with a known cause from Copilot's logs when there is one (no extensions loaded, the session is
+in use by another Copilot, a shutdown error during startup). If Copilot's logs show it is
+running without extensions (for example a plugin manifest could not be read), Station closes
+the console it opened and reports the reason. Otherwise the request times out when the token
+expires (2 minutes). `weft doctor` runs the extension check too.
 
 ## Idle cost
 

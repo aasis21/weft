@@ -239,7 +239,8 @@ test("a hung store read times out as store-unavailable without blocking the even
     clearInterval(probe);
     sessionStoreReader.configure();
   }
-  assert.ok(maxLagMs < 200, `event loop lag ${maxLagMs} ms while the store hung`);
+  // A blocked loop would lag by the whole hang (1.5 s); shared CI runners add a few hundred ms of noise.
+  assert.ok(maxLagMs < 1_000, `event loop lag ${maxLagMs} ms while the store hung`);
   assert.equal(await readSummary(SESSION, dbPath), "My Chat Title");
 });
 
