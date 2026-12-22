@@ -22,9 +22,29 @@ there is nothing per session to repair.
 | macOS sign-in (best effort) | LaunchAgent `~/Library/LaunchAgents/dev.weft.station.plist` with `RunAtLoad` and `KeepAlive` on failed exits. | `lifecycle.mjs` |
 | Linux | A detached Node supervisor started by `weft on`; no autostart. | `lifecycle.mjs` |
 | Station crashes or exits | The supervisor restarts it after any exit unless `weft off` wrote the stop marker: 1 s doubling to 30 s with ±20% jitter, reset after 60 s of healthy running. `weft status` shows the restart count and last exit. | `lifecycle.mjs` |
-| Station hangs | An event-loop watchdog ticks every 5 s. Three lags over 15 s in a row, or one over 60 s that is not a sleep/resume, logs `station.event_loop_stalled` and exits with code 70; the supervisor restarts it. | `lifecycle.mjs` |
+| Station hangs | An event-loop watchdog ticks every 5 s and logs `station.event_loop_lag` for any lag over 2 s. Three lags over 15 s in a row, or one over 60 s that is not a sleep/resume, logs `station.event_loop_stalled` and exits with code 70; the supervisor restarts it. | `lifecycle.mjs` |
 | Upgrade from 0.2 | `weft on` and `weft off` remove the 0.2 relay task (`Weft-relay-<hash>`) and its processes. | `lifecycle.mjs` |
 | `weft off` | Writes `~/.weft/station.stop`; Station stays off, also across sign-in, until `weft on`. | `lifecycle.mjs` |
+
+## Diagnosing a Station freeze
+
+Station runs on one event loop, so one blocking call stops everything: the phone, sessions and
+status. Calls that can block on Windows run off that loop: the address check behind network-change
+detection and Copilot session-store reads use worker threads with a 5 s limit, and the log, status
+and tunnel files are written asynchronously. A worker that does not answer in time reports the
+session store or network check as unavailable, and Station keeps running. `weft logs` shows the
+local diagnostic log (`~/.weft/station.log`). Three lines locate a freeze:
+
+- `station.slow_operation name=<operation> ms=<n> sync=<true|false>`: a wrapped call took longer
+  than its threshold (500 ms for blocking calls; longer for network probes and `devtunnel` commands).
+  `sync=true` means it blocked the event loop for that long; `ok=false error=ETIMEDOUT` means a worker
+  did not answer in time.
+- `station.event_loop_lag delayMs=<n> lastOperation=<name> lastOperationMs=<n>`: the watchdog's
+  timer fired more than 2 s late. `lastOperation` is the slowest blocking call since the previous
+  tick (or the most recent wrapped call), the most likely culprit; `none` means nothing wrapped
+  ran. `station.event_loop_stalled`, logged just before the watchdog exits, carries the same fields.
+- `station.startup.stage phase=<name> durationMs=<n> elapsedMs=<n>`, one per startup phase, then
+  `station.ready startupMs=<n>`: a slow start names the phase that took the time.
 
 ## How the connection recovers
 

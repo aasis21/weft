@@ -13,6 +13,7 @@
 // user's choice or credentials. The config file is always read fresh; nothing here falls back to
 // process.env.
 import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { weftHome } from "./weftHome.mjs";
@@ -220,7 +221,23 @@ export function saveDeviceName(name, { baseDir } = {}) {
 
 /** Read the laptop-local logging preference without changing Copilot history. */
 export function isDiagnosticLoggingEnabled({ baseDir } = {}) {
-  const config = loadConfig({ baseDir, strict: true });
+  return diagnosticsEnabledIn(loadConfig({ baseDir, strict: true }));
+}
+
+/** The same preference read without blocking the event loop (Station's log writer). */
+export async function isDiagnosticLoggingEnabledAsync({ baseDir } = {}) {
+  let parsed;
+  try {
+    parsed = JSON.parse(await readFile(storePath(baseDir), "utf8"));
+  } catch (error) {
+    if (error?.code === "ENOENT") return true;
+    throw new Error("Weft: cannot read a valid weft.config.json. Fix the configuration before starting Device Station.");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid configuration object");
+  return diagnosticsEnabledIn(parsed);
+}
+
+function diagnosticsEnabledIn(config) {
   if (config.diagnostics === undefined) return true;
   if (!config.diagnostics || typeof config.diagnostics !== "object" || Array.isArray(config.diagnostics) ||
       config.diagnostics.enabled !== undefined && typeof config.diagnostics.enabled !== "boolean") {

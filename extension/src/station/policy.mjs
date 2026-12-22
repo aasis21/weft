@@ -25,6 +25,7 @@ import nodePath from "node:path";
 import { promisify } from "node:util";
 import { DENIAL_REASON, isValidSessionId } from "@aasis21/weft-shared";
 import { readRegistry, weftHome, writeRegistryAtomic } from "../weftHome.mjs";
+import { timeBlocking } from "../slowOperations.mjs";
 
 const CONFIG_FILE = "weft.config.json";
 const LEGACY_PROJECTS_FILE = "projects.json";
@@ -243,7 +244,7 @@ function readConfig(baseDir) {
   const file = join(weftHome(baseDir), CONFIG_FILE);
   let text;
   try {
-    text = readFileSync(file, "utf8");
+    text = timeBlocking("policy.read", () => readFileSync(file, "utf8"));
   } catch (error) {
     if (error.code === "ENOENT") return {};
     throw new PolicyError("Weft cannot read ~/.weft/weft.config.json.");
@@ -258,7 +259,7 @@ function readConfig(baseDir) {
 }
 
 function writeConfig(config, baseDir) {
-  if (!writeRegistryAtomic(CONFIG_FILE, config, { baseDir, pretty: true })) {
+  if (!timeBlocking("policy.write", () => writeRegistryAtomic(CONFIG_FILE, config, { baseDir, pretty: true }))) {
     throw new PolicyError("Weft could not save ~/.weft/weft.config.json.");
   }
 }

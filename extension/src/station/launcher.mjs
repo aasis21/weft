@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LAUNCH_STATE, STATION_TIMING } from "@aasis21/weft-shared";
 import { closeLaunchedConsole, diagnoseCopilotLaunch, launchMarkerOf } from "../copilotHealth.mjs";
+import { timeBlocking } from "../slowOperations.mjs";
 
 export function detectTerminal(env = process.env, platform = process.platform) {
   if (platform === "win32") return env.WT_SESSION ? "windows-terminal" : "windows-console";
@@ -60,10 +61,10 @@ export async function launchCopilotSession({
     const env = { ...baseEnv, WEFT_LAUNCH_TOKEN: launchToken };
     const terminal = detectTerminal(baseEnv, platform);
     log("launch.requested", { terminal: terminal ?? "direct" });
-    const launch = buildLaunch({ terminal, cwd, copilotArgs, launchToken, platform, copilotExecutable });
+    const launch = timeBlocking("launch.prepare", () => buildLaunch({ terminal, cwd, copilotArgs, launchToken, platform, copilotExecutable }));
     if (launch.launcherFile) cleanup.push(launch.launcherFile);
     if (launch.brokerFile) cleanup.push(launch.brokerFile);
-    const child = spawnFn(launch.command, launch.args, { cwd, env, detached: true, stdio: "ignore", shell: false });
+    const child = timeBlocking("launch.spawn", () => spawnFn(launch.command, launch.args, { cwd, env, detached: true, stdio: "ignore", shell: false }));
     await waitForSpawn(child, terminal !== null);
     log("launch.broker_confirmed", { terminal: terminal ?? "direct", elapsedMs: Date.now() - startedAt });
     child?.unref?.();
@@ -226,7 +227,7 @@ export function createLauncher({
     if (!entry) return;
     let cause = null;
     try {
-      cause = await diagnose({ since: entry.startedAt });
+      cause = await timeBlocking("launch.diagnose", () => diagnose({ since: entry.startedAt }));
     } catch {
       cause = null;
     }

@@ -2,7 +2,7 @@
 // ~/.weft/station-status.json: the running Station's latest status, written by Station on every
 // status, session or lease change and read by `weft status`, `weft on`, `weft update` and
 // Control Center. It holds no secrets: no keys, tokens or pairing material.
-import { clearRegistry, readRegistry, writeRegistryAtomic } from "../weftHome.mjs";
+import { clearRegistry, readRegistry, writeRegistryAtomic, writeRegistryAtomicAsync } from "../weftHome.mjs";
 import { resolveVersion } from "../version.mjs";
 
 export const STATION_STATUS_FILE = "station-status.json";
@@ -30,12 +30,21 @@ function normalizeSessionEntry(entry) {
  * Atomically replace the status file. `pid`, `version` and `updatedAt` default to this process.
  * Returns false when the write failed; never throws.
  */
-export function writeStationStatusFile({
+export function writeStationStatusFile(status = {}, { baseDir, now = Date.now } = {}) {
+  return writeRegistryAtomic(STATION_STATUS_FILE, stationStatusRecord(status, now), { baseDir });
+}
+
+/** The same write without blocking the event loop: what the running Station uses. */
+export function writeStationStatusFileAsync(status = {}, { baseDir, now = Date.now } = {}) {
+  return writeRegistryAtomicAsync(STATION_STATUS_FILE, stationStatusRecord(status, now), { baseDir });
+}
+
+function stationStatusRecord({
   status, detail = null, since = Date.now(), transport = null,
   sessions = null, sessionList = null, phone = null, lease = null,
   pid = process.pid, version = resolveVersion(), startedAt = null,
-} = {}, { baseDir, now = Date.now } = {}) {
-  return writeRegistryAtomic(STATION_STATUS_FILE, {
+} = {}, now) {
+  return {
     status: stringOrNull(status),
     detail: stringOrNull(detail),
     since: finiteOrNull(since),
@@ -54,7 +63,7 @@ export function writeStationStatusFile({
     version: stringOrNull(version),
     startedAt: finiteOrNull(startedAt),
     updatedAt: now(),
-  }, { baseDir });
+  };
 }
 
 /** The parsed status file, or null when it is missing or unreadable. */

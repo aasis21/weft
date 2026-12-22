@@ -5,11 +5,12 @@ import { createRequire } from "node:module";
 import { existsSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { release } from "node:os";
 import headless from "@xterm/headless";
 import serialization from "@xterm/addon-serialize";
 import { terminalState, terminalOutput, terminalSnapshot } from "@aasis21/weft-shared";
+import { timeAsync, timeBlocking } from "./slowOperations.mjs";
 
 export const TERMINAL_LIMITS = Object.freeze({
   minCols: 20, maxCols: 240, minRows: 5, maxRows: 100,
@@ -127,7 +128,7 @@ export function createTerminalHost({
     if (initialized) return;
     initialized = true;
     if (!allowTerminal) return;
-    try { runtime = await loadRuntime(); }
+    try { runtime = await timeBlocking("terminal.runtime_load", () => loadRuntime()); }
     catch (error) { supportError = error.message; lifecycle({ event: "unavailable" }); }
   }
 
@@ -313,10 +314,11 @@ export function createTerminalHost({
       for (const socket of terminal.sockets ?? []) socket.destroy();
       terminal.server?.close();
       if (terminal.child && terminal.child.exitCode === null && terminal.child.pid) {
-        const result = spawnSync("taskkill.exe", ["/PID", String(terminal.child.pid), "/T", "/F"], {
-          windowsHide: true, stdio: "ignore", timeout: 5000,
-        });
-        if (result.error) cleanupError = "The owned laptop terminal launcher could not be stopped.";
+        const stoppedLauncher = await timeAsync("terminal.taskkill", () => new Promise((resolve) => {
+          execFile("taskkill.exe", ["/PID", String(terminal.child.pid), "/T", "/F"], { windowsHide: true, timeout: 5000 },
+            (error) => resolve(!error || typeof error.code === "number"));
+        }));
+        if (!stoppedLauncher) cleanupError = "The owned laptop terminal launcher could not be stopped.";
       }
       let deliveryTimer;
       try {

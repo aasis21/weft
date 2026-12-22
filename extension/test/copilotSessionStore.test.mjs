@@ -17,6 +17,7 @@ import {
   readSession,
   readSessionCwd,
   readSummary,
+  sessionStoreReader,
 } from "../src/copilotSessionStore.mjs";
 
 const SESSION = "sess-1";
@@ -212,6 +213,34 @@ test("strict session and folder reads report store failure without exposing the 
     error.message === "Copilot folder list could not be read." && Boolean(error.cause));
   assert.deepEqual(await listSessions({}, missing), []);
   assert.deepEqual(await listSessionFolders(missing), []);
+});
+
+test("a hung store read times out as store-unavailable without blocking the event loop, then recovers", async () => {
+  // Runs on the store's worker thread: holds it the way a stalled file or lock would.
+  const hang = function () {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1_500);
+    return [];
+  };
+  sessionStoreReader.configure({ handler: hang, timeoutMs: 300 });
+  let maxLagMs = 0;
+  let last = Date.now();
+  const probe = setInterval(() => {
+    const now = Date.now();
+    maxLagMs = Math.max(maxLagMs, now - last - 10);
+    last = now;
+  }, 10);
+  try {
+    const startedAt = Date.now();
+    await assert.rejects(listSessions({ strict: true }, dbPath), (error) =>
+      error.message === "Copilot session store could not be read." && error.cause?.code === "ETIMEDOUT");
+    assert.ok(Date.now() - startedAt < 1_000, "the caller is answered at the timeout, not when the read returns");
+    assert.equal(await readSummary(SESSION, dbPath), "", "while the read is stuck, further reads fail at once");
+  } finally {
+    clearInterval(probe);
+    sessionStoreReader.configure();
+  }
+  assert.ok(maxLagMs < 200, `event loop lag ${maxLagMs} ms while the store hung`);
+  assert.equal(await readSummary(SESSION, dbPath), "My Chat Title");
 });
 
 // ---- listSessions / readSessionCwd (the "Resume a session" list) -----------

@@ -54,6 +54,7 @@ import { createDeviceKeepAwakeController, validUtilityId } from "../deviceKeepAw
 import { createTerminalHost } from "../terminalHost.mjs";
 import { forgetPersistedPeer, getOrCreatePersistedIdentity, markPersistedIdentityConnected } from "../pairingIdentity.mjs";
 import { appendStationLog } from "../stationLog.mjs";
+import { timeAsync, timeBlocking } from "../slowOperations.mjs";
 import { createTrafficLog } from "../trafficLog.mjs";
 import { loadDeviceName } from "../transportConfig.mjs";
 import { resolveVersion } from "../version.mjs";
@@ -81,11 +82,13 @@ function endpointKey(descriptor) {
 }
 
 function directoryExists(path) {
-  try {
-    return typeof path === "string" && path.length > 0 && existsSync(path) && statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
+  return timeBlocking("station.folder_check", () => {
+    try {
+      return typeof path === "string" && path.length > 0 && existsSync(path) && statSync(path).isDirectory();
+    } catch {
+      return false;
+    }
+  });
 }
 
 const defaultLog = (event, fields = {}, level = "info") => appendStationLog(event, fields, { level });
@@ -100,6 +103,8 @@ const defaultLog = (event, fields = {}, level = "info") => appendStationLog(even
  * @param {string[]|null} [options.previousSessionIds] - sessions connected when the previous Station
  *   run ended (from its status file); a phone hello waits for them to redial (null: unknown)
  * @param {() => void} [options.onChange] - status, phone, lease or session list changed
+ * @param {number} [options.startedAt] - when the Station process started, for `station.ready startupMs`
+ * @param {(phase: string) => void} [options.onStartupStage] - one of start()'s phases finished
  */
 export function createStation({
   network,
@@ -124,6 +129,8 @@ export function createStation({
   platform = process.platform,
   previousSessionIds = null,
   onChange = () => {},
+  startedAt = Date.now(),
+  onStartupStage = () => {},
 } = {}) {
   if (!network?.transport) throw new Error("Station: a network with a transport is required");
   const t = {
@@ -138,8 +145,8 @@ export function createStation({
     startupHoldMs: 6_000,
     ...timing,
   };
-  const stationDeviceId = deviceId ?? getOrCreateDeviceId({ baseDir });
-  const stationDeviceName = deviceName ?? loadDeviceName({ baseDir }) ?? hostname();
+  const stationDeviceId = deviceId ?? timeBlocking("station.device_id", () => getOrCreateDeviceId({ baseDir }));
+  const stationDeviceName = deviceName ?? timeBlocking("station.device_name", () => loadDeviceName({ baseDir })) ?? hostname();
   const traffic = createTrafficLog({ baseDir });
   const safeLog = (event, fields, level) => {
     try {
@@ -304,7 +311,7 @@ export function createStation({
     const target = channel;
     if (!target || stopped || (requireReady && !phoneReady)) return false;
     try {
-      await target.send(message);
+      await timeAsync("phone.send", () => target.send(message));
       return true;
     } catch {
       return false;
@@ -418,7 +425,7 @@ export function createStation({
     pairing.trustedPeer = peer.publicKeyB64;
     // A handshake on the current transport proves the phone has the current address.
     pairing.peerEndpoint = endpointKey(network.descriptor());
-    markPersistedIdentityConnected(pairing.channelId, peer.publicKeyB64, { baseDir, endpoint: pairing.peerEndpoint });
+    timeBlocking("pairing.identity_write", () => markPersistedIdentityConnected(pairing.channelId, peer.publicKeyB64, { baseDir, endpoint: pairing.peerEndpoint }));
     if (currentStatus().status === STATION_STATUS.NEEDS_NEW_QR) {
       try {
         network.acknowledgeNewEndpoint?.();
@@ -815,7 +822,7 @@ export function createStation({
     boundPeer = null;
     pairing.trustedPeer = null;
     pairing.peerEndpoint = null;
-    forgetPersistedPeer(pairing.channelId, { baseDir });
+    timeBlocking("pairing.identity_write", () => forgetPersistedPeer(pairing.channelId, { baseDir }));
     pairingGate = null;
     rebuildPairingGrant();
   }
@@ -893,6 +900,7 @@ export function createStation({
       };
     }
     await terminalHost.initialize?.();
+    onStartupStage("terminal_runtime");
     try {
       keepAwakeUnsub = keepAwakeApi?.onStatus?.((status) => {
         void sendUtilityResult(channel, keepAwakeStatus(null, status));
@@ -904,7 +912,8 @@ export function createStation({
       safeLog("policy.changed", {});
       applyPolicy(next);
     } });
-    const secret = pipeSecret ?? readOrCreateStationSecret({ baseDir });
+    onStartupStage("phone_access_watch");
+    const secret = pipeSecret ?? timeBlocking("pipe.secret", () => readOrCreateStationSecret({ baseDir }));
     pipeServer = await startStationPipeServer({
       address: pipeAddress ?? stationPipeAddress({ baseDir }),
       secret,
@@ -916,6 +925,7 @@ export function createStation({
       onRejected: (reason) => safeLog("pipe.rejected", { reason }, "warn"),
       onControl: (command, payload) => handleControlRequest(command, payload),
     });
+    onStartupStage("pipe_server");
     networkStatusStop = network.onStatus?.(() => onNetworkStatus()) ?? null;
     // Station's own transport status is deliberately not watched here: a blip (e.g. a Supabase
     // rejoin) leaves the phone's key valid. Only phone silence, the phone's own connection closing
@@ -934,8 +944,9 @@ export function createStation({
       onPeer: (peer) => bindPeer(peer),
     });
     pairingStop = listener.stop;
+    onStartupStage("pairing_listener");
     lastStatusKey = statusKey(currentStatus());
-    safeLog("station.ready", { version: resolveVersion(), state: currentStatus().status });
+    safeLog("station.ready", { version: resolveVersion(), state: currentStatus().status, startupMs: Date.now() - startedAt });
     notifyChange();
     return api;
   }

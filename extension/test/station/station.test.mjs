@@ -30,6 +30,8 @@ import {
   stationWatch,
 } from "@aasis21/weft-shared";
 import { createStation } from "../../src/station/station.mjs";
+import { runStation } from "../../src/station/main.mjs";
+import { readStationStatusFile } from "../../src/station/statusFile.mjs";
 import { connectSessionToStation } from "../../src/session/stationClient.mjs";
 import { savePhoneAccess } from "../../src/station/policy.mjs";
 import { requestStationControl } from "../../src/station/pipe.mjs";
@@ -665,4 +667,39 @@ test("with no trusted phone the pairing QR is a first-pair grant", async () => {
   assert.equal(answer.reason, "pair");
   assert.equal(answer.paired, false);
   assert.ok(answer.payload.token);
+});
+
+test("startup logs each phase in order with its duration, then ready with the total startup time", async () => {
+  const home = mkdtempSync(join(tmpdir(), "weft-station-run-"));
+  cleanups.push(() => rmSync(home, { recursive: true, force: true }));
+  const logs = [];
+  const runtime = await runStation({
+    baseDir: home,
+    handleSignals: false,
+    sweepDelayMs: 60_000,
+    log: (event, fields) => logs.push({ event, ...fields }),
+    createNetwork: ({ channelId }) => fakeNetwork(channelId),
+    createStationCore: (options) => createStation({
+      ...options,
+      sessionsApi: { readSession: async () => null, listSessions: async () => [] },
+      telemetryApi: { collectDeviceSnapshot: async () => ({}) },
+      clipboardApi: { supported: false },
+      keepAwakeApi: { supported: false },
+      terminalHostFactory: quietTerminal,
+    }),
+  });
+  cleanups.push(() => runtime.stop());
+  const startup = logs.filter((entry) => entry.event === "station.startup.stage" || entry.event === "station.ready");
+  assert.deepEqual(startup.map((entry) => entry.phase ?? "ready"), [
+    "config", "identity", "previous_status", "network_create", "station_create", "network_start",
+    "terminal_runtime", "phone_access_watch", "pipe_server", "pairing_listener", "ready", "status_write",
+  ]);
+  const stages = startup.filter((entry) => entry.phase);
+  for (const [index, stage] of stages.entries()) {
+    assert.ok(Number.isInteger(stage.durationMs) && stage.durationMs >= 0);
+    assert.ok(index === 0 || stage.elapsedMs >= stages[index - 1].elapsedMs, "elapsed time only grows");
+  }
+  const ready = startup.find((entry) => entry.event === "station.ready");
+  assert.ok(Number.isInteger(ready.startupMs) && ready.startupMs >= stages.find((stage) => stage.phase === "pairing_listener").elapsedMs);
+  assert.equal(readStationStatusFile({ baseDir: home })?.status, STATION_STATUS.ONLINE, "the status file is written before startup ends");
 });

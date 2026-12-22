@@ -5,6 +5,10 @@ with the Weft extension and mobile app.
 
 ## Unreleased
 
+## 0.3.6
+
+- Fixed: Station could freeze for up to a minute when the laptop's network dropped, so the watchdog restarted it and the phone stayed disconnected for about ten minutes. Station no longer waits on Windows while it checks for network changes, reads Copilot's session list or writes its log, status and tunnel files. A check that hangs is skipped and logged, and Station keeps running. `weft logs` now also shows slow operations, event-loop delays with the operation most likely behind them, and how long each startup phase took.
+
 ## 0.3.5
 
 - Fixed: every session was labelled "Copilot app" (Control Center, Station log), including terminal CLI sessions. The label was guessed from canvas support, which the CLI has too, and Copilot exposes no reliable way to tell the two apart, so Weft no longer shows it.

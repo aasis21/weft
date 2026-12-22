@@ -45,7 +45,7 @@ function candidateBinaries() {
 async function candidateVariants(candidate) {
   if (process.platform !== "win32" || candidate !== "devtunnel") return [candidate];
   try {
-    const { stdout } = await execFileAsync("where.exe", [candidate], { windowsHide: true });
+    const { stdout } = await execFileAsync("where.exe", [candidate], { windowsHide: true, timeout: PROBE_TIMEOUT_MS });
     const found = stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
     return found.length ? found.sort((a, b) => Number(!/\.exe$/i.test(a)) - Number(!/\.exe$/i.test(b))) : [candidate];
   } catch {

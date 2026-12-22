@@ -8,12 +8,13 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { getOrCreatePersistedIdentity } from "../pairingIdentity.mjs";
 import { appendStationLog } from "../stationLog.mjs";
+import { timeAsync, timeBlocking } from "../slowOperations.mjs";
 import { STREAM_STORE_DIRECTORY_NAME } from "../session/streamStore.mjs";
 import { sweepStrandedTempFiles, weftHome } from "../weftHome.mjs";
 import { createStationNetwork } from "./network.mjs";
 import { createStation } from "./station.mjs";
 import { migrateWeftConfig } from "./policy.mjs";
-import { clearStationStatusFile, readStationStatusFile, writeStationStatusFile } from "./statusFile.mjs";
+import { clearStationStatusFile, readStationStatusFile, writeStationStatusFileAsync } from "./statusFile.mjs";
 
 export const ENDED_SESSION_RETENTION_MS = 24 * 60 * 60_000;
 // Sessions redial within seconds of a Station start; sweep only after they had the chance.
@@ -51,7 +52,9 @@ export async function sweepEndedSessionStreams({ baseDir, liveSessionIds = [], n
 
 /**
  * Run Station until stop() (or SIGINT/SIGTERM when `handleSignals`). Returns
- * { station, network, stop(), stopped: Promise<void> }.
+ * { station, network, stop(), stopped: Promise<void> }. Each startup phase is logged as
+ * `station.startup.stage phase=<name> durationMs=<phase> elapsedMs=<since start>`, so a slow start
+ * shows which phase took the time; Station's own phases follow, then `station.ready startupMs=<n>`.
  */
 export async function runStation({
   log = (event, fields = {}, level = "info") => appendStationLog(event, fields, { level }),
@@ -62,21 +65,28 @@ export async function runStation({
   sweepDelayMs = SWEEP_DELAY_MS,
 } = {}) {
   const startedAt = Date.now();
+  let stageAt = startedAt;
+  const stage = (phase) => {
+    const at = Date.now();
+    log("station.startup.stage", { phase, durationMs: at - stageAt, elapsedMs: at - startedAt });
+    stageAt = at;
+  };
   try {
-    if (migrateWeftConfig({ baseDir })) log("station.config_migrated", {});
+    if (timeBlocking("station.config_migration", () => migrateWeftConfig({ baseDir }))) log("station.config_migrated", {});
   } catch (error) {
     log("station.config_migration_failed", { code: error?.code ?? error?.name ?? "Error" }, "warn");
   }
-  const identity = await getOrCreatePersistedIdentity({ baseDir });
+  stage("config");
+  const identity = await timeAsync("station.identity", () => getOrCreatePersistedIdentity({ baseDir }));
+  stage("identity");
   let station = null;
   let statusTimer = null;
+  let statusWrite = null;
+  let statusDirty = false;
   let stopping = null;
   let sweepTimer = null;
 
-  function writeStatus() {
-    if (statusTimer) clearTimeout(statusTimer);
-    statusTimer = null;
-    if (!station) return;
+  function statusRecord() {
     const status = station.status();
     let url = null;
     try {
@@ -84,7 +94,7 @@ export async function runStation({
     } catch {
       url = null;
     }
-    writeStationStatusFile({
+    return {
       status: status.status,
       detail: status.detail,
       since: status.since,
@@ -94,19 +104,42 @@ export async function runStation({
       phone: status.phone,
       lease: status.lease,
       startedAt,
-    }, { baseDir });
+    };
+  }
+  // One write at a time, off the event loop; a change during a write is written right after it.
+  function writeStatus() {
+    if (statusTimer) clearTimeout(statusTimer);
+    statusTimer = null;
+    if (!station) return Promise.resolve();
+    if (statusWrite) {
+      statusDirty = true;
+      return statusWrite;
+    }
+    statusWrite = (async () => {
+      do {
+        statusDirty = false;
+        const record = statusRecord();
+        await timeAsync("station.status_write", () => writeStationStatusFileAsync(record, { baseDir }));
+      } while (statusDirty && !stopping);
+    })().finally(() => { statusWrite = null; });
+    return statusWrite;
   }
   function scheduleStatus() {
     if (statusTimer || stopping) return;
-    statusTimer = setTimeout(writeStatus, STATUS_WRITE_DEBOUNCE_MS);
+    statusTimer = setTimeout(() => { void writeStatus(); }, STATUS_WRITE_DEBOUNCE_MS);
     statusTimer.unref?.();
   }
 
   // Sessions of the previous run redial after a restart; the phone's first snapshot waits for them.
-  const previous = readStationStatusFile({ baseDir });
+  const previous = timeBlocking("station.status_read", () => readStationStatusFile({ baseDir }));
   const previousSessionIds = Array.isArray(previous?.sessionList) ? previous.sessionList.map((session) => session.sessionId) : null;
+  stage("previous_status");
   const network = createNetwork({ channelId: identity.channelId, log, baseDir });
-  station = createStationCore({ network, log, baseDir, identity, previousSessionIds, onChange: scheduleStatus });
+  stage("network_create");
+  station = createStationCore({
+    network, log, baseDir, identity, previousSessionIds, onChange: scheduleStatus, startedAt, onStartupStage: stage,
+  });
+  stage("station_create");
 
   let resolveStopped;
   const stopped = new Promise((resolve) => { resolveStopped = resolve; });
@@ -124,6 +157,7 @@ export async function runStation({
       log("station.stopping", {});
       await station.stop().catch((error) => log("station.stop_failed", { error: error?.name ?? "Error" }, "error"));
       await network.stop().catch((error) => log("network.stop_failed", { error: error?.name ?? "Error" }, "error"));
+      await statusWrite?.catch(() => {});
       clearStationStatusFile({ baseDir });
       log("station.stopped", {});
       resolveStopped();
@@ -132,14 +166,16 @@ export async function runStation({
   }
 
   await network.start();
+  stage("network_start");
   await station.start();
-  writeStatus();
+  await writeStatus();
+  stage("status_write");
   if (handleSignals) {
     process.once("SIGINT", onSignal);
     process.once("SIGTERM", onSignal);
   }
 
-  const swept = sweepStrandedTempFiles({ baseDir });
+  const swept = timeBlocking("station.temp_sweep", () => sweepStrandedTempFiles({ baseDir }));
   if (swept) log("station.temp_files_swept", { count: swept });
   sweepTimer = setTimeout(() => {
     const live = station.status().sessionList.map((session) => session.sessionId);

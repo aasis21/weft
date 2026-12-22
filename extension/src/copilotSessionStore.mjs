@@ -4,8 +4,12 @@
 // the CLI session picker shows, so Weft's phone stays in sync with the terminal without
 // depending on the experimental session-metadata RPC. node:sqlite ships built-in on
 // Node 24 (no flag).
+//
+// node:sqlite is synchronous and the store is another process's live file, so every query (and
+// the folder-exists check on its rows) runs on a worker thread (offThread.mjs) with a 5 s limit.
+// A slow or locked store makes a read fail like an unreadable one ("store unavailable"); it never
+// blocks Station's or a session's event loop.
 import { homedir } from "node:os";
-import { existsSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
   HISTORY_PAGE_DEFAULT,
@@ -14,12 +18,43 @@ import {
   SESSION_LIST_MAX,
   clipText,
 } from "@aasis21/weft-shared";
+import { createOffThreadRunner } from "./offThread.mjs";
+import { timeAsync } from "./slowOperations.mjs";
 
 const DB_PATH = join(homedir(), ".copilot", "session-store.db");
+export const SESSION_STORE_TIMEOUT_MS = 5_000;
 
-async function openDb(dbPath = DB_PATH) {
-  const { DatabaseSync } = await import("node:sqlite");
-  return new DatabaseSync(dbPath, { readOnly: true });
+// Runs inside the worker: self-contained by design (see offThread.mjs).
+function querySessionStore({ dbPath, sql, params, mode, existingDirectoryColumn }) {
+  const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
+  const { statSync } = process.getBuiltinModule("node:fs");
+  const db = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const statement = db.prepare(sql);
+    if (mode === "get") return statement.get(...params) ?? null;
+    const rows = statement.all(...params);
+    if (!existingDirectoryColumn) return rows;
+    // A resumable session whose cwd was deleted (e.g. a removed worktree) can't be resumed.
+    return rows.filter((row) => {
+      const dir = row?.[existingDirectoryColumn];
+      try {
+        return typeof dir === "string" && dir.length > 0 && statSync(dir).isDirectory();
+      } catch {
+        return false;
+      }
+    });
+  } finally {
+    db.close();
+  }
+}
+
+/** The store's worker. Tests may `configure({ handler, timeoutMs })` it to simulate a hung store. */
+export const sessionStoreReader = createOffThreadRunner({
+  name: "session_store.query", handler: querySessionStore, timeoutMs: SESSION_STORE_TIMEOUT_MS, idleMs: 30_000,
+});
+
+function query(dbPath, sql, params, { mode = "all", existingDirectoryColumn = null } = {}) {
+  return timeAsync("session_store.query", () => sessionStoreReader.call({ dbPath, sql, params, mode, existingDirectoryColumn }));
 }
 
 /**
@@ -30,13 +65,8 @@ async function openDb(dbPath = DB_PATH) {
 export async function readSummary(sessionId, dbPath = DB_PATH) {
   if (!sessionId) return "";
   try {
-    const db = await openDb(dbPath);
-    try {
-      const row = db.prepare("SELECT summary FROM sessions WHERE id = ?").get(sessionId);
-      return (row && row.summary) || "";
-    } finally {
-      db.close();
-    }
+    const row = await query(dbPath, "SELECT summary FROM sessions WHERE id = ?", [sessionId], { mode: "get" });
+    return (row && row.summary) || "";
   } catch {
     return "";
   }
@@ -67,47 +97,42 @@ export async function readHistory(
   const pageSize = clampLimit(limit);
   const forward = Number.isFinite(since);
   try {
-    const db = await openDb(dbPath);
-    try {
-      // Fetch one extra row to detect whether more turns remain (hasMore).
-      let sql;
-      let params;
-      if (forward) {
-        // Forward catch-up: turns NEWER than `since`, oldest-first so gap pages fill in order.
-        sql =
-          "SELECT turn_index, user_message, assistant_response, timestamp FROM turns " +
-          "WHERE session_id = ? AND turn_index > ? ORDER BY turn_index ASC LIMIT ?";
-        params = [sessionId, since, pageSize + 1];
-      } else {
-        const hasCursor = Number.isFinite(before);
-        sql =
-          "SELECT turn_index, user_message, assistant_response, timestamp FROM turns " +
-          "WHERE session_id = ?" +
-          (hasCursor ? " AND turn_index < ?" : "") +
-          " ORDER BY turn_index DESC LIMIT ?";
-        params = hasCursor ? [sessionId, before, pageSize + 1] : [sessionId, pageSize + 1];
-      }
-      const rows = db.prepare(sql).all(...params);
-
-      const hasMore = rows.length > pageSize;
-      const page = hasMore ? rows.slice(0, pageSize) : rows;
-      // Cursor to continue in the SAME direction: forward pages end on the NEWEST turn (highest
-      // index), backward pages end on the OLDEST turn (lowest index) — both are page[last].
-      const nextCursor = hasMore ? page[page.length - 1].turn_index : null;
-
-      if (!forward) page.reverse(); // backward pages come DESC; flip to ascending for display
-      const items = [];
-      for (const r of page) {
-        const ts = parseTs(r.timestamp);
-        const u = (r.user_message || "").trim();
-        const a = (r.assistant_response || "").trim();
-        if (u) items.push({ turnIndex: r.turn_index, role: "user", text: clipText(u), ts });
-        if (a) items.push({ turnIndex: r.turn_index, role: "assistant", text: clipText(a), ts });
-      }
-      return { items, nextCursor, hasMore };
-    } finally {
-      db.close();
+    // Fetch one extra row to detect whether more turns remain (hasMore).
+    let sql;
+    let params;
+    if (forward) {
+      // Forward catch-up: turns NEWER than `since`, oldest-first so gap pages fill in order.
+      sql =
+        "SELECT turn_index, user_message, assistant_response, timestamp FROM turns " +
+        "WHERE session_id = ? AND turn_index > ? ORDER BY turn_index ASC LIMIT ?";
+      params = [sessionId, since, pageSize + 1];
+    } else {
+      const hasCursor = Number.isFinite(before);
+      sql =
+        "SELECT turn_index, user_message, assistant_response, timestamp FROM turns " +
+        "WHERE session_id = ?" +
+        (hasCursor ? " AND turn_index < ?" : "") +
+        " ORDER BY turn_index DESC LIMIT ?";
+      params = hasCursor ? [sessionId, before, pageSize + 1] : [sessionId, pageSize + 1];
     }
+    const rows = await query(dbPath, sql, params);
+
+    const hasMore = rows.length > pageSize;
+    const page = hasMore ? rows.slice(0, pageSize) : rows;
+    // Cursor to continue in the SAME direction: forward pages end on the NEWEST turn (highest
+    // index), backward pages end on the OLDEST turn (lowest index) — both are page[last].
+    const nextCursor = hasMore ? page[page.length - 1].turn_index : null;
+
+    if (!forward) page.reverse(); // backward pages come DESC; flip to ascending for display
+    const items = [];
+    for (const r of page) {
+      const ts = parseTs(r.timestamp);
+      const u = (r.user_message || "").trim();
+      const a = (r.assistant_response || "").trim();
+      if (u) items.push({ turnIndex: r.turn_index, role: "user", text: clipText(u), ts });
+      if (a) items.push({ turnIndex: r.turn_index, role: "assistant", text: clipText(a), ts });
+    }
+    return { items, nextCursor, hasMore };
   } catch {
     return empty;
   }
@@ -121,16 +146,9 @@ export async function readHistory(
 export async function readLatestTurnIndex(sessionId, dbPath = DB_PATH) {
   if (!sessionId) return null;
   try {
-    const db = await openDb(dbPath);
-    try {
-      const row = db
-        .prepare("SELECT MAX(turn_index) AS maxTurn FROM turns WHERE session_id = ?")
-        .get(sessionId);
-      const max = row && row.maxTurn;
-      return Number.isFinite(max) ? max : null;
-    } finally {
-      db.close();
-    }
+    const row = await query(dbPath, "SELECT MAX(turn_index) AS maxTurn FROM turns WHERE session_id = ?", [sessionId], { mode: "get" });
+    const max = row && row.maxTurn;
+    return Number.isFinite(max) ? max : null;
   } catch {
     return null;
   }
@@ -146,17 +164,6 @@ function clampSessionLimit(limit) {
   return Math.min(n, SESSION_LIST_MAX);
 }
 
-/** True if `dir` is a currently-existing directory. A resumable session whose cwd was deleted
- *  (e.g. a removed worktree) can't be resumed — `copilot --resume` needs a valid cwd — so such
- *  rows are filtered out of listSessions(). Best-effort: any stat error counts as "gone". */
-function dirExists(dir) {
-  try {
-    return typeof dir === "string" && dir.length > 0 && existsSync(dir) && statSync(dir).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
 /**
  * The machine's most-recently-active resumable CLI sessions, newest-first, for the phone's
  * "Resume a session" list. Reads the CLI's `sessions` table directly (same store the terminal
@@ -169,46 +176,32 @@ function dirExists(dir) {
  * folder: the cap applies to the *result*, so filtering here rather than on the phone is the
  * difference between seeing a busy folder's whole history and seeing whichever two of its sessions
  * happened to survive a global newest-50 cut. Returns [] on any read failure (older Node without
- * node:sqlite, missing/locked DB, …) so the caller degrades to an empty list.
+ * node:sqlite, missing/locked/slow DB, …) so the caller degrades to an empty list; `strict` throws instead.
  */
 export async function listSessions({ limit, cwd, sort = "activity", strict = false } = {}, dbPath = DB_PATH) {
   const pageSize = clampSessionLimit(limit);
   const folder = typeof cwd === "string" && cwd.trim() ? cwd.trim() : null;
   const orderColumn = sort === "created" ? "created_at" : "updated_at";
   try {
-    const db = await openDb(dbPath);
-    try {
-      const rows = folder
-        ? db
-            .prepare(
-              "SELECT id, cwd, repository, branch, summary, created_at, updated_at FROM sessions " +
-                `WHERE cwd = ? ORDER BY ${orderColumn} DESC, id LIMIT ?`,
-            )
-            .all(folder, pageSize)
-        : db
-            .prepare(
-              "SELECT id, cwd, repository, branch, summary, created_at, updated_at FROM sessions " +
-                `WHERE cwd IS NOT NULL ORDER BY ${orderColumn} DESC, id LIMIT ?`,
-            )
-            .all(pageSize);
-      const sessions = [];
-      for (const r of rows) {
-        if (!r || !r.id || !r.cwd || !dirExists(r.cwd)) continue;
-        const title = (r.summary || "").trim() || basename(r.cwd) || r.cwd;
-        sessions.push({
-          sessionId: r.id,
-          title,
-          cwd: r.cwd,
-          repository: (r.repository || "").trim() || null,
-          branch: (r.branch || "").trim() || null,
-          updatedAt: parseTs(r.updated_at),
-          createdAt: parseTs(r.created_at) || null,
-        });
-      }
-      return sessions;
-    } finally {
-      db.close();
+    const columns = "SELECT id, cwd, repository, branch, summary, created_at, updated_at FROM sessions ";
+    const rows = folder
+      ? await query(dbPath, `${columns}WHERE cwd = ? ORDER BY ${orderColumn} DESC, id LIMIT ?`, [folder, pageSize], { existingDirectoryColumn: "cwd" })
+      : await query(dbPath, `${columns}WHERE cwd IS NOT NULL ORDER BY ${orderColumn} DESC, id LIMIT ?`, [pageSize], { existingDirectoryColumn: "cwd" });
+    const sessions = [];
+    for (const r of rows) {
+      if (!r || !r.id || !r.cwd) continue;
+      const title = (r.summary || "").trim() || basename(r.cwd) || r.cwd;
+      sessions.push({
+        sessionId: r.id,
+        title,
+        cwd: r.cwd,
+        repository: (r.repository || "").trim() || null,
+        branch: (r.branch || "").trim() || null,
+        updatedAt: parseTs(r.updated_at),
+        createdAt: parseTs(r.created_at) || null,
+      });
     }
+    return sessions;
   } catch (error) {
     if (strict) throw new Error("Copilot session store could not be read.", { cause: error });
     return [];
@@ -223,23 +216,16 @@ export async function listSessions({ limit, cwd, sort = "activity", strict = fal
  */
 export async function listSessionFolders(dbPath = DB_PATH, { strict = false } = {}) {
   try {
-    const db = await openDb(dbPath);
-    try {
-      const rows = db
-        .prepare(
-          "SELECT cwd, COUNT(*) AS n, MAX(updated_at) AS newest FROM sessions " +
-            "WHERE cwd IS NOT NULL GROUP BY cwd ORDER BY newest DESC",
-        )
-        .all();
-      const folders = [];
-      for (const r of rows) {
-        if (!r || !r.cwd || !dirExists(r.cwd)) continue;
-        folders.push({ cwd: r.cwd, count: Number(r.n) || 0, updatedAt: parseTs(r.newest) });
-      }
-      return folders;
-    } finally {
-      db.close();
+    const rows = await query(dbPath,
+      "SELECT cwd, COUNT(*) AS n, MAX(updated_at) AS newest FROM sessions " +
+        "WHERE cwd IS NOT NULL GROUP BY cwd ORDER BY newest DESC",
+      [], { existingDirectoryColumn: "cwd" });
+    const folders = [];
+    for (const r of rows) {
+      if (!r || !r.cwd) continue;
+      folders.push({ cwd: r.cwd, count: Number(r.n) || 0, updatedAt: parseTs(r.newest) });
     }
+    return folders;
   } catch (error) {
     if (strict) throw new Error("Copilot folder list could not be read.", { cause: error });
     return [];
@@ -255,13 +241,8 @@ export async function listSessionFolders(dbPath = DB_PATH, { strict = false } = 
 export async function readSessionCwd(sessionId, dbPath = DB_PATH) {
   if (!sessionId) return null;
   try {
-    const db = await openDb(dbPath);
-    try {
-      const row = db.prepare("SELECT cwd FROM sessions WHERE id = ?").get(sessionId);
-      return (row && row.cwd) || null;
-    } finally {
-      db.close();
-    }
+    const row = await query(dbPath, "SELECT cwd FROM sessions WHERE id = ?", [sessionId], { mode: "get" });
+    return (row && row.cwd) || null;
   } catch {
     return null;
   }
@@ -270,24 +251,18 @@ export async function readSessionCwd(sessionId, dbPath = DB_PATH) {
 export async function readSession(sessionId, dbPath = DB_PATH) {
   if (!sessionId) return null;
   try {
-    const db = await openDb(dbPath);
-    try {
-      const row = db
-        .prepare("SELECT id, cwd, repository, branch, summary, created_at, updated_at FROM sessions WHERE id = ?")
-        .get(sessionId);
-      if (!row?.id || !row.cwd) return null;
-      return {
-        sessionId: row.id,
-        title: (row.summary || "").trim() || basename(row.cwd) || row.cwd,
-        cwd: row.cwd,
-        repository: (row.repository || "").trim() || null,
-        branch: (row.branch || "").trim() || null,
-        updatedAt: parseTs(row.updated_at),
-        createdAt: parseTs(row.created_at) || null,
-      };
-    } finally {
-      db.close();
-    }
+    const row = await query(dbPath,
+      "SELECT id, cwd, repository, branch, summary, created_at, updated_at FROM sessions WHERE id = ?", [sessionId], { mode: "get" });
+    if (!row?.id || !row.cwd) return null;
+    return {
+      sessionId: row.id,
+      title: (row.summary || "").trim() || basename(row.cwd) || row.cwd,
+      cwd: row.cwd,
+      repository: (row.repository || "").trim() || null,
+      branch: (row.branch || "").trim() || null,
+      updatedAt: parseTs(row.updated_at),
+      createdAt: parseTs(row.created_at) || null,
+    };
   } catch {
     return null;
   }

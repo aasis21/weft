@@ -22,6 +22,8 @@ import { homedir, networkInterfaces } from "node:os";
 import { isAbsolute, join, posix, resolve, win32 } from "node:path";
 import { promisify } from "node:util";
 import { appendStationLog } from "../stationLog.mjs";
+import { blockingOperationSince, timeAsync } from "../slowOperations.mjs";
+import { createOffThreadRunner } from "../offThread.mjs";
 import { resolveVersion } from "../version.mjs";
 import { ensureWeftHome, isPidAlive, readRegistry, weftHome, writeRegistryAtomic, clearRegistry } from "../weftHome.mjs";
 import { readStationStatusFile } from "./statusFile.mjs";
@@ -582,20 +584,62 @@ export function networkFingerprint(interfaces = networkInterfaces()) {
     .map((entry) => `${entry.family}:${entry.address}`).sort().join(",");
 }
 
+export const NETWORK_READ_TIMEOUT_MS = 5_000;
+
+// Runs inside the worker: self-contained by design (see offThread.mjs).
+function readNetworkInterfaces() {
+  return process.getBuiltinModule("node:os").networkInterfaces();
+}
+
+/**
+ * The network fingerprint read on a worker thread. Windows can hold GetAdaptersAddresses (behind
+ * os.networkInterfaces) for seconds while adapters change, which would otherwise freeze Station's
+ * event loop exactly when the network drops. A read over `timeoutMs` rejects, is logged as a slow
+ * operation, and later reads fail fast until the stuck thread returns. `stop()` ends the worker.
+ */
+export function createNetworkFingerprintReader({ timeoutMs = NETWORK_READ_TIMEOUT_MS, handler = readNetworkInterfaces, log } = {}) {
+  const runner = createOffThreadRunner({ name: "network.interfaces", handler, timeoutMs, idleMs: 60_000 });
+  const read = () => timeAsync("network.interfaces", () => runner.call(null), { log }).then((interfaces) => networkFingerprint(interfaces));
+  read.stop = () => runner.stop();
+  return read;
+}
+
 /**
  * Wake and network-change detector: a 10 s timer. A gap over 60 s between ticks means the laptop
- * slept, so `onWake` fires; a changed set of addresses fires `onNetworkChange`.
+ * slept, so `onWake` fires; a changed set of addresses fires `onNetworkChange`. The fingerprint
+ * reader may be asynchronous (the default reads it off the event loop); a read still running at
+ * the next tick is not repeated, and a failed read keeps the previous fingerprint.
  */
 export function createWakeDetector({
   onWake = () => {}, onNetworkChange = () => {}, intervalMs = 10_000, gapMs = 60_000,
-  now = Date.now, readNetworkFingerprint = () => networkFingerprint(),
+  now = Date.now, readNetworkFingerprint = createNetworkFingerprintReader(),
   setTimer = (callback, ms) => setInterval(callback, ms), clearTimer = (timer) => clearInterval(timer),
 } = {}) {
   let lastTickAt = null;
   let lastFingerprint = null;
   let timer = null;
-  const safeFingerprint = () => {
-    try { return readNetworkFingerprint(); } catch { return lastFingerprint; }
+  let reading = false;
+  let stopped = false;
+  const compare = (fingerprint, { notify }) => {
+    if (stopped || typeof fingerprint !== "string") return false;
+    const changed = lastFingerprint !== null && fingerprint !== lastFingerprint;
+    lastFingerprint = fingerprint;
+    if (changed && notify) onNetworkChange();
+    return changed;
+  };
+  // Returns whether the network changed when the reader answered synchronously, else false.
+  const readFingerprint = ({ notify }) => {
+    if (reading) return false;
+    let result;
+    try {
+      result = readNetworkFingerprint();
+    } catch {
+      return false;
+    }
+    if (typeof result?.then !== "function") return compare(result, { notify });
+    reading = true;
+    result.then((fingerprint) => compare(fingerprint, { notify }), () => {}).finally(() => { reading = false; });
+    return false;
   };
   const detector = {
     tick() {
@@ -603,37 +647,39 @@ export function createWakeDetector({
       const gap = lastTickAt === null ? 0 : at - lastTickAt;
       const woke = gap > gapMs;
       lastTickAt = at;
-      const fingerprint = safeFingerprint();
-      const networkChanged = lastFingerprint !== null && fingerprint !== lastFingerprint;
-      lastFingerprint = fingerprint;
+      const networkChanged = readFingerprint({ notify: !woke });
       if (woke) onWake({ gapMs: gap });
-      else if (networkChanged) onNetworkChange();
       return { woke, networkChanged };
     },
     start() {
+      stopped = false;
       lastTickAt = now();
-      lastFingerprint = safeFingerprint();
+      readFingerprint({ notify: false });
       timer = setTimer(() => detector.tick(), intervalMs);
       timer?.unref?.();
       return () => detector.stop();
     },
     stop() {
+      stopped = true;
       if (timer) clearTimer(timer);
       timer = null;
+      readNetworkFingerprint.stop?.();
     },
   };
   return detector;
 }
 
 /**
- * Event-loop watchdog: a 5 s timer measures how late it fires. Three consecutive lags over 15 s,
+ * Event-loop watchdog: a 5 s timer measures how late it fires. Any lag over 2 s calls `onLag`
+ * (logged with the wrapped operation most likely behind it). Three consecutive lags over 15 s,
  * or one over 60 s that is not a sleep/resume, call `onStall` (the worker then exits non-zero and
  * the supervisor restarts it). A long lag is a resume when the monotonic clock did not advance
  * with the wall clock; Windows' monotonic clock keeps counting during sleep, so there any single
  * long lag is treated as a resume and only the sustained-lag rule applies.
  */
 export function createEventLoopWatchdog({
-  onStall = () => {}, onResume = () => {}, intervalMs = 5_000, stallMs = 60_000, slowMs = 15_000, slowTicksBeforeStall = 3,
+  onStall = () => {}, onResume = () => {}, onLag = () => {}, intervalMs = 5_000, stallMs = 60_000, slowMs = 15_000,
+  slowTicksBeforeStall = 3, lagWarnMs = 2_000,
   now = Date.now, monotonicNow = () => performance.now(), platform = process.platform,
   setTimer = (callback, ms) => setInterval(callback, ms), clearTimer = (timer) => clearInterval(timer),
 } = {}) {
@@ -664,6 +710,7 @@ export function createEventLoopWatchdog({
         onStall({ lagMs, reason: "event-loop-slow" });
         return "stalled";
       }
+      if (lagMs > lagWarnMs) onLag({ lagMs });
       return "ok";
     },
     start() {
@@ -681,11 +728,22 @@ export function createEventLoopWatchdog({
   return watchdog;
 }
 
-/** Start the worker's event-loop watchdog: a stall is logged, then the process exits with code 70. */
-export function startEventLoopWatchdog({ baseDir, exit = (code) => process.exit(code) } = {}) {
+/**
+ * Start the worker's event-loop watchdog: a lag over 2 s is logged as `station.event_loop_lag`,
+ * a stall is logged, then the process exits with code 70. Both name the wrapped operation most
+ * likely behind it; the exit flushes the queued log first (stationLog.mjs).
+ */
+export function startEventLoopWatchdog({ baseDir, exit = (code) => process.exit(code), log, ...timing } = {}) {
+  const write = log ?? ((event, fields, level) => appendStationLog(event, fields, { level, ...(baseDir ? { baseDir } : {}) }));
+  const culprit = () => {
+    const operation = blockingOperationSince();
+    return operation ? { lastOperation: operation.name, lastOperationMs: operation.ms } : { lastOperation: "none" };
+  };
   return createEventLoopWatchdog({
+    ...timing,
+    onLag: ({ lagMs }) => write("station.event_loop_lag", { delayMs: Math.round(lagMs), ...culprit() }, "warn"),
     onStall: ({ lagMs, reason }) => {
-      appendStationLog("station.event_loop_stalled", { delayMs: Math.round(lagMs), reason }, { level: "error", ...(baseDir ? { baseDir } : {}) });
+      write("station.event_loop_stalled", { delayMs: Math.round(lagMs), reason, ...culprit() }, "error");
       exit(70);
     },
   }).start();

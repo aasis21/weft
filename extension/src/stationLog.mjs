@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { appendFileSync, chmodSync, existsSync, mkdirSync, renameSync, statSync, readFileSync } from "node:fs";
+import { appendFile, chmod, mkdir, rename, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { weftHome } from "./weftHome.mjs";
-import { isDiagnosticLoggingEnabled } from "./transportConfig.mjs";
+import { isDiagnosticLoggingEnabled, isDiagnosticLoggingEnabledAsync } from "./transportConfig.mjs";
 
 // Persistent, append-only diagnostic log for the Weft Device Station (`weft on`). Terminal
 // output is ephemeral — when the station process dies (e.g. the "unsettled top-level await" exit
@@ -11,8 +12,13 @@ import { isDiagnosticLoggingEnabled } from "./transportConfig.mjs";
 // events, transport reconnects, and crashes survive the process and can be read after the fact.
 //
 // Background workers enable this writer; local management operations can explicitly select a
-// data home. Shared session transport calls remain silent here until enabled. Every append also
+// data home. Shared session transport calls remain silent here until enabled. Every write also
 // checks the device preference, so turning diagnostics off needs no worker restart.
+//
+// Once enabled (the Station worker), lines are queued and written by one asynchronous writer, so
+// a file system that stalls (antivirus or another filter waiting on the network) delays the log,
+// never the event loop. Whatever is still queued is written synchronously when the process exits,
+// so the watchdog's last line survives its exit. Explicitly scoped appends stay synchronous.
 
 const LOG_FILE = "station.log";
 const ROTATED_FILE = "station.log.1";
@@ -26,7 +32,16 @@ let logDir = null;
 let failureReported = false;
 const DETAIL_KEYS = new Set(["pid", "sessionId", "channel", "role", "version", "stage", "phase",
   "code", "terminal", "operation", "elapsedMs", "durationMs", "count", "n", "attempt", "attempts",
-  "delayMs", "kind", "ok", "state", "subtype", "reason", "error", "generation", "bytes"]);
+  "delayMs", "kind", "ok", "state", "subtype", "reason", "error", "generation", "bytes",
+  "name", "ms", "sync", "lastOperation", "lastOperationMs", "startupMs"]);
+const NAME_KEYS = new Set(["error", "reason", "subtype", "sessionId", "channel", "name", "lastOperation"]);
+// Lines queued while a write is stalled; beyond this, new lines are counted and dropped.
+const MAX_QUEUED_LINES = 2_000;
+const SLOW_WRITE_MS = 500;
+let queued = [];
+let inFlight = null;
+let writing = null;
+let droppedLines = 0;
 const KNOWN_REASONS = new Set(["pong timeout", "connect timeout", "socket error", "ping failed"]);
 
 function ensureDir(dir) {
@@ -51,6 +66,7 @@ export function enableStationLog({ baseDir } = {}) {
   if (enabled) return stationLogPath({ baseDir });
   logDir = weftHome(baseDir);
   enabled = true;
+  process.on("exit", flushStationLogSync);
   appendStationLog("station.log_opened", { pid: process.pid });
   return stationLogPath({ baseDir });
 }
@@ -66,7 +82,7 @@ export function formatDiagnosticDetail(detail) {
     let value = typeof raw === "string" ? raw : JSON.stringify(raw);
     value = value.replace(/[\r\n\u0000-\u001f\u007f]/g, " ").slice(0, 2000);
     const knownReason = key === "reason" && KNOWN_REASONS.has(value);
-    if (["error", "reason", "subtype", "sessionId", "channel"].includes(key) &&
+    if (NAME_KEYS.has(key) &&
         !knownReason && !/^[A-Za-z0-9_.:-]{1,120}$/.test(value)) continue;
     value = value.replace(/https?:\/\/\S+/gi, "[address]")
       .replace(/\b(?:Bearer|token|secret|password)\s*[:= ]\s*\S+/gi, "[redacted]");
@@ -95,29 +111,117 @@ function rotateIfNeeded(dir) {
  * @param {{ level?: "info" | "warn" | "error" }} [opts]
  */
 export function appendStationLog(event, detail = {}, { level = "info", baseDir } = {}) {
-  const dir = baseDir ? weftHome(baseDir) : logDir;
+  const scoped = baseDir ? weftHome(baseDir) : null;
+  const dir = scoped ?? logDir;
   if ((!enabled && !baseDir) || !dir) return;
+  if (!/^[a-zA-Z0-9_.-]{1,96}$/.test(event)) return;
+  let line;
   try {
-    if (!isDiagnosticLoggingEnabled({ baseDir: dir })) return;
-    if (!/^[a-zA-Z0-9_.-]{1,96}$/.test(event)) return;
-    ensureDir(dir);
-    rotateIfNeeded(dir);
-    const ts = new Date().toISOString();
-    const lvl = String(level).toUpperCase().padEnd(5, " ");
-    const tail = formatDiagnosticDetail(detail);
-    const line = `${ts} ${lvl} ${event}${tail ? " " + tail : ""}\n`;
-    appendFileSync(join(dir, LOG_FILE), line, { encoding: "utf8", mode: 0o600 });
+    line = formatLine(event, detail, level);
+  } catch {
+    return;
+  }
+  if (enabled && dir === logDir) {
+    enqueue(line);
+    return;
+  }
+  try {
+    writeLinesSync(dir, [line]);
     failureReported = false;
   } catch {
-    if (!failureReported) {
-      failureReported = true;
-      console.error("Weft local diagnostics could not be written. Check the diagnostics setting and access to the Weft data folder.");
+    reportWriteFailure();
+  }
+}
+
+function formatLine(event, detail, level) {
+  const tail = formatDiagnosticDetail(detail);
+  return `${new Date().toISOString()} ${String(level).toUpperCase().padEnd(5, " ")} ${event}${tail ? " " + tail : ""}\n`;
+}
+
+function reportWriteFailure() {
+  if (failureReported) return;
+  failureReported = true;
+  console.error("Weft local diagnostics could not be written. Check the diagnostics setting and access to the Weft data folder.");
+}
+
+function writeLinesSync(dir, lines) {
+  if (!isDiagnosticLoggingEnabled({ baseDir: dir })) return;
+  ensureDir(dir);
+  rotateIfNeeded(dir);
+  appendFileSync(join(dir, LOG_FILE), lines.join(""), { encoding: "utf8", mode: 0o600 });
+}
+
+async function writeLines(dir, lines) {
+  if (!(await isDiagnosticLoggingEnabledAsync({ baseDir: dir }))) return;
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await chmod(dir, 0o700).catch(() => {});
+  const path = join(dir, LOG_FILE);
+  const size = await stat(path).then((info) => info.size, (error) => {
+    if (error?.code === "ENOENT") return 0;
+    throw error;
+  });
+  if (size >= MAX_BYTES) await rename(path, join(dir, ROTATED_FILE));
+  // An exit flush already wrote this batch synchronously.
+  if (lines.flushed) return;
+  await appendFile(path, lines.join(""), { encoding: "utf8", mode: 0o600 });
+}
+
+function enqueue(line) {
+  if (queued.length >= MAX_QUEUED_LINES) {
+    droppedLines += 1;
+    return;
+  }
+  queued.push(line);
+  writing ??= drain();
+}
+
+async function drain() {
+  try {
+    while (queued.length) {
+      if (droppedLines) {
+        queued.push(formatLine("station.log_lines_dropped", { count: droppedLines }, "warn"));
+        droppedLines = 0;
+      }
+      inFlight = queued;
+      queued = [];
+      const startedAt = Date.now();
+      try {
+        await writeLines(logDir, inFlight);
+        failureReported = false;
+      } catch {
+        reportWriteFailure();
+      }
+      inFlight = null;
+      const ms = Date.now() - startedAt;
+      if (ms > SLOW_WRITE_MS) queued.unshift(formatLine("station.slow_operation", { name: "station.log.write", ms, sync: false }, "warn"));
     }
+  } finally {
+    writing = null;
+  }
+}
+
+/** Resolves once every queued line was written (or failed to be). */
+export async function flushStationLog() {
+  while (writing) await writing;
+}
+
+/** Write every queued line now, blocking: used when the process exits. Never throws. */
+export function flushStationLogSync() {
+  if (inFlight) inFlight.flushed = true;
+  const lines = [...(inFlight ?? []), ...queued];
+  inFlight = null;
+  queued = [];
+  if (!lines.length || !logDir) return;
+  try {
+    writeLinesSync(logDir, lines);
+  } catch {
+    // The process is exiting; there is nobody left to tell.
   }
 }
 
 export function readStationDiagnostics({ baseDir, limit = 100 } = {}) {
-  const allowed = new Set(["pid", "role", "version", "stage", "phase", "code", "terminal", "operation", "elapsedMs", "durationMs", "count", "attempt", "attempts", "delayMs", "kind", "ok", "state", "reason"]);
+  const allowed = new Set(["pid", "role", "version", "stage", "phase", "code", "terminal", "operation", "elapsedMs", "durationMs", "count", "attempt", "attempts", "delayMs", "kind", "ok", "state", "reason",
+    "name", "ms", "sync", "lastOperation", "lastOperationMs", "startupMs"]);
   let lines;
   try { lines = readFileSync(stationLogPath({ baseDir }), "utf8").split(/\r?\n/); }
   catch (error) { if (error.code === "ENOENT") return []; throw new Error("Local diagnostic log could not be read."); }

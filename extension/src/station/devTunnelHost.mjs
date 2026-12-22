@@ -17,6 +17,7 @@
 // foreground phone goes silent (station.mjs).
 import WebSocket from "ws";
 import { STATION_STATUS } from "@aasis21/weft-shared";
+import { timeAsync, timeBlocking } from "../slowOperations.mjs";
 import {
   createPersistentTunnel, findDevTunnelBinary, killProcessTreeByPid, listProcessesWithCommandLines,
   readDevTunnelLoginState, readTunnelExistence, reconcileTunnelPort, allowAnonymousConnect,
@@ -226,6 +227,10 @@ export function createDevTunnelHost({
   onChange = () => {},
 } = {}) {
   const timing = { ...TUNNEL_TIMING, ...timingOverrides };
+  // Awaited steps are logged as slow operations only well past their usual duration.
+  const internetUp = () => timeAsync("devtunnel.internet_check", () => checkInternet(), { thresholdMs: 3_000 });
+  const probePublic = (target) => timeAsync("devtunnel.public_probe", () => checkPublicTunnel(target), { thresholdMs: 5_000 });
+  const cli = (name, run) => timeAsync(`devtunnel.${name}`, run, { thresholdMs: 10_000 });
   let state = TUNNEL_STATE.STOPPED;
   let detail = null;
   let tunnelId = null;
@@ -251,7 +256,7 @@ export function createDevTunnelHost({
     detail = why;
     log("devtunnel.state", { state: next, reason: why ?? undefined, attempt: failedRepairs || undefined },
       [TUNNEL_STATE.HOSTING, TUNNEL_STATE.STARTING, TUNNEL_STATE.STOPPED].includes(next) ? "info" : "warn");
-    onChange({ state: next, previous, detail: why, url });
+    timeBlocking("devtunnel.state_handlers", () => onChange({ state: next, previous, detail: why, url }));
   }
 
   const hostedState = () => (endpointReplaced ? TUNNEL_STATE.NEEDS_NEW_QR : TUNNEL_STATE.HOSTING);
@@ -284,7 +289,7 @@ export function createDevTunnelHost({
   }
 
   async function launchHost() {
-    const handle = await service.startHost({ tunnelId, relayPort });
+    const handle = await cli("host_start", () => service.startHost({ tunnelId, relayPort }));
     if (stopping) {
       await handle.stop().catch(() => {});
       throw new TunnelHostError("exited", "Station is stopping");
@@ -321,7 +326,7 @@ export function createDevTunnelHost({
     for (let attempt = 0; attempt < timing.propagationProbes; attempt += 1) {
       if (attempt > 0) await sleep(timing.propagationDelayMs);
       if (stopping) return false;
-      if (await checkPublicTunnel(url) === "ok") return true;
+      if (await probePublic(url) === "ok") return true;
     }
     return false;
   }
@@ -330,7 +335,7 @@ export function createDevTunnelHost({
     failedProbes = 0;
     if (state !== TUNNEL_STATE.STARTING) setState(TUNNEL_STATE.REPAIRING, why);
     await stopHost();
-    const login = await service.checkLogin();
+    const login = await cli("login_check", () => service.checkLogin());
     if (stopping) return;
     if (login === "signed-out") {
       setState(TUNNEL_STATE.AUTH_REQUIRED, "devtunnel-signed-out");
@@ -339,10 +344,10 @@ export function createDevTunnelHost({
     }
     try {
       const previous = store.read();
-      const prepared = await service.prepareTunnel({ tunnelId, relayPort });
+      const prepared = await cli("prepare", () => service.prepareTunnel({ tunnelId, relayPort }));
       if (stopping) return;
       tunnelId = prepared.tunnelId;
-      await service.stopStrayHosts({ tunnelId });
+      await cli("stray_hosts", () => service.stopStrayHosts({ tunnelId }));
       const hostedUrl = await launchHost();
       if (stopping) return;
       url = hostedUrl;
@@ -364,7 +369,7 @@ export function createDevTunnelHost({
         // The tunnel was deleted, expired or belongs to another sign-in: the next attempt creates one.
         tunnelId = null;
       }
-      if (!(await checkInternet())) {
+      if (!(await internetUp())) {
         setState(TUNNEL_STATE.WAITING_NETWORK, "internet-unreachable");
         scheduleRoutineCheck();
         return;
@@ -388,7 +393,7 @@ export function createDevTunnelHost({
       timer = null;
     }
     if (state === TUNNEL_STATE.AUTH_REQUIRED) {
-      if (await service.checkLogin() !== "signed-in") {
+      if (await cli("login_check", () => service.checkLogin()) !== "signed-in") {
         scheduleRoutineCheck();
         return;
       }
@@ -400,14 +405,14 @@ export function createDevTunnelHost({
       await repair(reason === "host-exit" ? "host-exited" : "host-not-running");
       return;
     }
-    if (!(await checkInternet())) {
+    if (!(await internetUp())) {
       failedProbes = 0;
       setState(TUNNEL_STATE.WAITING_NETWORK, "internet-unreachable");
       scheduleRoutineCheck();
       return;
     }
     if (stopping) return;
-    const result = await checkPublicTunnel(url);
+    const result = await probePublic(url);
     if (stopping) return;
     if (result === "ok") {
       failedProbes = 0;

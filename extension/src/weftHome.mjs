@@ -4,6 +4,7 @@
 // writes, best-effort reads, stranded temporary-file cleanup, user-only permissions, and the
 // cross-platform "is this pid still running" probe used by registry-style files.
 import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
@@ -84,6 +85,22 @@ export function writeRegistryAtomic(fileName, data, { baseDir, pretty = false } 
         // best-effort
       }
     }
+    return false;
+  }
+}
+
+/** The same atomic write without blocking the event loop (Station's status file). Never throws. */
+export async function writeRegistryAtomicAsync(fileName, data, { baseDir, pretty = false } = {}) {
+  const dir = weftHome(baseDir);
+  const tmp = join(dir, `.${fileName}.${process.pid}.${randomUUID()}.tmp`);
+  try {
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    await writeFile(tmp, pretty ? `${JSON.stringify(data, null, 2)}\n` : JSON.stringify(data), { mode: 0o600 });
+    await chmod(tmp, 0o600).catch(() => {});
+    await rename(tmp, join(dir, fileName));
+    return true;
+  } catch {
+    await rm(tmp, { force: true }).catch(() => {});
     return false;
   }
 }

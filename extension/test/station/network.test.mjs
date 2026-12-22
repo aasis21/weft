@@ -24,6 +24,7 @@ import { createStationNetwork, resolveConfiguredTransport } from "../../src/stat
 import { saveTransportConfig } from "../../src/transportConfig.mjs";
 import { DEVTUNNEL_REGISTRY_FILE } from "../../src/devtunnel.mjs";
 import { readRegistry, writeRegistryAtomic } from "../../src/weftHome.mjs";
+import { setSlowOperationSink } from "../../src/slowOperations.mjs";
 
 const flush = async (rounds = 30) => {
   for (let index = 0; index < rounds; index += 1) await new Promise((resolve) => setImmediate(resolve));
@@ -620,6 +621,30 @@ describe("createStationNetwork", () => {
     assert.deepEqual(tunnelHost.checks, ["wake", "transport-error", "phone-disconnected"], "the phone's connection closing checks the tunnel at once");
     await network.stop();
     assert.equal(readRegistry(DEVTUNNEL_REGISTRY_FILE, { baseDir }).relayPort, persistedPort);
+  }));
+
+  test("a status change whose listeners take long is reported; the tunnel registry is written off the event loop", async () => withHome(async (baseDir) => {
+    const slow = [];
+    const restoreSink = setSlowOperationSink((fields) => slow.push(fields));
+    let tunnelHost;
+    const network = createStationNetwork({
+      channelId: "room", baseDir, log: () => {}, configuredTransport: { kind: "devtunnel" },
+      createTunnelHost: (options) => (tunnelHost = createFakeTunnelHost(options)),
+      startWakeDetector: () => () => {}, watchSignin: () => () => {},
+    });
+    try {
+      network.onStatus(() => { const until = Date.now() + 600; while (Date.now() < until) { /* a slow listener */ } });
+      await network.start();
+      tunnelHost.options.onChange({ state: TUNNEL_STATE.WAITING_NETWORK, detail: "internet-unreachable" });
+      assert.deepEqual(slow.map(({ name, sync }) => ({ name, sync })), [{ name: "network.status_handlers", sync: true }]);
+      assert.ok(slow[0].ms >= 600);
+      assert.ok(tunnelHost.options.store.write({ tunnelId: "t2", relayPort: 1, baseUrl: "wss://new" }));
+      assert.equal(tunnelHost.options.store.read().tunnelId, "t2", "the latest record is served from memory at once");
+    } finally {
+      restoreSink();
+      await network.stop();
+    }
+    assert.equal(readRegistry(DEVTUNNEL_REGISTRY_FILE, { baseDir }).tunnelId, "t2", "stopping waits for the pending write");
   }));
 
   test("supabase: uses the Supabase link and its stable transport", async () => {

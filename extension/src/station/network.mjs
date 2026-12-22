@@ -8,7 +8,8 @@ import { createLocalTransport, createRelayTransport, STATION_STATUS } from "@aas
 import { loadSupabaseCredentials, loadTransportConfig, supabaseCredentialsPath } from "../transportConfig.mjs";
 import { DEVTUNNEL_REGISTRY_FILE } from "../devtunnel.mjs";
 import { appendStationLog } from "../stationLog.mjs";
-import { readRegistry, weftHome, writeRegistryAtomic } from "../weftHome.mjs";
+import { timeAsync, timeBlocking } from "../slowOperations.mjs";
+import { readRegistry, weftHome, writeRegistryAtomic, writeRegistryAtomicAsync } from "../weftHome.mjs";
 import { createRelayHub, listenOnPreferredPort } from "./relayHub.mjs";
 import { createDevTunnelHost, stationStatusForTunnelState, systemClock } from "./devTunnelHost.mjs";
 import { createSupabaseLink } from "./supabaseLink.mjs";
@@ -87,9 +88,12 @@ export function createStationNetwork({
     }
     current = { status, detail, since: clock.now() };
     log("network.status", { state: status, reason: detail ?? undefined }, status === STATION_STATUS.ONLINE ? "info" : "warn");
-    for (const handler of [...statusHandlers]) {
-      try { handler({ ...current }); } catch { /* A faulty listener must not stop status delivery. */ }
-    }
+    // A status change that takes long to propagate through its listeners is logged as a slow operation.
+    timeBlocking("network.status_handlers", () => {
+      for (const handler of [...statusHandlers]) {
+        try { handler({ ...current }); } catch { /* A faulty listener must not stop status delivery. */ }
+      }
+    });
   }
 
   const link = configuredTransport.kind === "devtunnel" ? devTunnelLink()
@@ -99,9 +103,21 @@ export function createStationNetwork({
   function devTunnelLink() {
     const hub = createHub();
     const transport = createRelayTransport({ socket: hub.connectLocalPeer(channelId), channelId });
+    // devtunnel.json is read once and then served from memory; writes happen in order, off the event loop.
+    let saved;
+    let pendingWrite = Promise.resolve();
     const store = {
-      read: () => readRegistry(DEVTUNNEL_REGISTRY_FILE, { baseDir }),
-      write: (record) => writeRegistryAtomic(DEVTUNNEL_REGISTRY_FILE, { ...record, updatedAt: clock.now() }, { baseDir }),
+      read: () => {
+        if (saved === undefined) saved = timeBlocking("devtunnel.registry_read", () => readRegistry(DEVTUNNEL_REGISTRY_FILE, { baseDir }));
+        return saved;
+      },
+      write: (record) => {
+        saved = { ...record, updatedAt: clock.now() };
+        const value = saved;
+        pendingWrite = pendingWrite.then(() => timeAsync("devtunnel.registry_write",
+          () => writeRegistryAtomicAsync(DEVTUNNEL_REGISTRY_FILE, value, { baseDir })));
+        return true;
+      },
     };
     let tunnel = null;
     return {
@@ -121,6 +137,7 @@ export function createStationNetwork({
       async stop() {
         await tunnel?.stop();
         await hub.close();
+        await pendingWrite;
       },
       check: async (reason) => { await tunnel?.check(reason); },
       setIdle: (idle) => tunnel?.setIdle(idle),

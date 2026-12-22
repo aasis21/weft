@@ -10,11 +10,12 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  createEventLoopWatchdog, createWakeDetector, describeExitCode, legacyRelayTaskName, networkFingerprint,
+  createEventLoopWatchdog, createNetworkFingerprintReader, createWakeDetector, describeExitCode, legacyRelayTaskName, networkFingerprint,
   nextSupervisorDelay, readStationRestarts, runStationSupervisor, STATION_LAUNCH_AGENT_LABEL, stationLaunchAgentPath,
   stationLaunchAgentPlist, stationServiceOperation, stationSupervisorScript, stationTaskName, stationTaskScript,
-  stationStopMarkerPath, STATION_SUPERVISOR_FILE, waitForStationStatus,
+  stationStopMarkerPath, STATION_SUPERVISOR_FILE, startEventLoopWatchdog, waitForStationStatus,
 } from "../../src/station/lifecycle.mjs";
+import { blockingOperationSince, timeBlocking } from "../../src/slowOperations.mjs";
 import { readStationStatusFile, writeStationStatusFile } from "../../src/station/statusFile.mjs";
 
 const cliPath = process.platform === "win32" ? "C:\\Weft\\weft.mjs" : "/opt/weft/weft.mjs";
@@ -374,6 +375,49 @@ describe("event-loop watchdog", () => {
     const { tick } = createWatchdogHarness({ platform: "win32" });
     assert.equal(tick(90_000, 90_000), "resumed");
   });
+
+  test("a lag over 2 s is reported once per tick, below the stall rule", () => {
+    const lags = [];
+    const { tick, events } = createWatchdogHarness({ platform: "win32", onLag: ({ lagMs }) => lags.push(lagMs) });
+    assert.equal(tick(6_000), "ok");
+    assert.equal(tick(8_000), "ok");
+    assert.deepEqual(lags, [3_000]);
+    assert.deepEqual(events, []);
+  });
+
+  test("lag and stall lines name the wrapped operation that blocked the loop", async () => {
+    const busy = (ms) => { const until = Date.now() + ms; while (Date.now() < until) { /* block the loop */ } };
+    const lines = [];
+    const log = (event, fields) => lines.push({ event, ...fields });
+    blockingOperationSince();
+    const stopLag = startEventLoopWatchdog({ log, exit: () => {}, intervalMs: 50, lagWarnMs: 150, slowMs: 60_000 });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      timeBlocking("test.blocking_read", () => busy(300));
+      timeBlocking("test.quick_read", () => {});
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    } finally {
+      stopLag();
+    }
+    const lag = lines.find((line) => line.event === "station.event_loop_lag");
+    assert.ok(lag, "the lag was reported");
+    assert.equal(lag.lastOperation, "test.blocking_read", "the slowest synchronous call, not merely the latest");
+    assert.ok(lag.lastOperationMs >= 300 && lag.delayMs >= 150);
+
+    const exits = [];
+    const stopStall = startEventLoopWatchdog({ log, exit: (code) => exits.push(code), intervalMs: 50, slowMs: 150, slowTicksBeforeStall: 1 });
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      timeBlocking("test.stalling_call", () => busy(300));
+      await new Promise((resolve) => setTimeout(resolve, 120));
+    } finally {
+      stopStall();
+    }
+    const stall = lines.find((line) => line.event === "station.event_loop_stalled");
+    assert.deepEqual(exits.slice(0, 1), [70]);
+    assert.equal(stall.reason, "event-loop-slow");
+    assert.equal(stall.lastOperation, "test.stalling_call");
+  });
 });
 
 describe("wake detection", () => {
@@ -402,6 +446,63 @@ describe("wake detection", () => {
     const second = networkFingerprint({ wifi: [{ family: "IPv6", address: "fe80::1", internal: false }, { family: "IPv4", address: "10.0.0.2", internal: false }] });
     assert.equal(first, second);
     assert.equal(first, "IPv4:10.0.0.2,IPv6:fe80::1");
+  });
+
+  test("the fingerprint is read off the event loop and a later address change is noticed", async () => {
+    const read = createNetworkFingerprintReader();
+    try {
+      assert.equal(await read(), networkFingerprint());
+    } finally {
+      read.stop();
+    }
+    let fingerprint = "IPv4:10.0.0.2";
+    const changes = [];
+    const detector = createWakeDetector({
+      readNetworkFingerprint: async () => fingerprint, setTimer: () => null, clearTimer: () => {},
+      onNetworkChange: () => changes.push("network"),
+    });
+    detector.start();
+    await new Promise((resolve) => setImmediate(resolve));
+    fingerprint = "IPv4:192.168.1.5";
+    detector.tick();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(changes, ["network"]);
+  });
+
+  test("a hung network read does not block the event loop; it times out, is reported, and is not repeated", async () => {
+    const slow = [];
+    // Runs on the worker thread: holds it the way a stalled GetAdaptersAddresses would.
+    const hang = function () {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2_000);
+      return {};
+    };
+    const read = createNetworkFingerprintReader({ timeoutMs: 600, handler: hang, log: (fields) => slow.push(fields) });
+    const changes = [];
+    const detector = createWakeDetector({ readNetworkFingerprint: read, setTimer: () => null, clearTimer: () => {},
+      onNetworkChange: () => changes.push("network") });
+    let maxLagMs = 0;
+    let last = Date.now();
+    const probe = setInterval(() => {
+      const now = Date.now();
+      maxLagMs = Math.max(maxLagMs, now - last - 10);
+      last = now;
+    }, 10);
+    try {
+      detector.start();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      detector.tick();
+      await new Promise((resolve) => setTimeout(resolve, 650));
+      detector.tick();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    } finally {
+      clearInterval(probe);
+      detector.stop();
+    }
+    assert.ok(maxLagMs < 200, `event loop lag ${maxLagMs} ms while the read hung`);
+    assert.equal(slow.length, 1, "one timed-out read is reported; a tick during it does not start another");
+    assert.deepEqual({ name: slow[0].name, sync: slow[0].sync, ok: slow[0].ok, error: slow[0].error },
+      { name: "network.interfaces", sync: false, ok: false, error: "ETIMEDOUT" });
+    assert.deepEqual(changes, []);
   });
 });
 
