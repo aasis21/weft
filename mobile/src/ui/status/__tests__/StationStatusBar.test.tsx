@@ -5,6 +5,8 @@ import type { StationStatus } from '@aasis21/weft-shared';
 import type { DeviceState } from '@/session/model';
 import type { SessionView } from '@/session/view';
 import { StationStatusBar, stationNotice } from '../StationStatusBar';
+import { deviceStatus, laptopPresence } from '@/ui/screens/deviceDisplay';
+import { deriveStatus } from '@/ui/sessions/sessionStatus';
 
 const NOW = Date.parse('2026-12-20T10:00:00Z');
 
@@ -34,7 +36,7 @@ describe('stationNotice (status model)', () => {
     const notice = stationNotice(session({ status: 'offline' }), device({
       connected: false, stationStatus: 'online', lastSeenAt: NOW - 5 * 60_000,
     }), NOW);
-    expect(notice).toMatchObject({ text: 'Laptop offline · last seen 5m ago', tone: 'warn', action: { id: 'reconnect' } });
+    expect(notice).toMatchObject({ text: 'Offline · Laptop not reachable · last seen 5m ago', tone: 'warn', action: { id: 'reconnect' } });
   });
 
   it.each<[StationStatus, string]>([
@@ -62,6 +64,43 @@ describe('stationNotice (status model)', () => {
   it('shows a calm connecting row until the first snapshot lists the session', () => {
     expect(stationNotice(session({ status: 'connecting' }), device({ connected: false, connecting: true }), NOW))
       .toMatchObject({ text: 'Connecting to your laptop…', tone: 'busy' });
+  });
+
+  it('reads "Reconnecting…" without Retry while a dropped link is in its grace, even between dials', () => {
+    for (const connecting of [true, false]) {
+      const notice = stationNotice(session({ status: 'connecting' }), device({
+        connected: false, connecting, reachability: 'reconnecting', lastSeenAt: NOW - 2_000,
+      }), NOW);
+      expect(notice).toEqual({ text: 'Reconnecting to your laptop…', tone: 'busy' });
+    }
+  });
+
+  it('names why the laptop is offline: the phone has no internet, or the laptop is unreachable', () => {
+    expect(stationNotice(session({ status: 'offline' }), device({
+      connected: false, reachability: 'offline', phoneOffline: true, lastSeenAt: NOW - 60_000,
+    }), NOW)).toMatchObject({ text: 'Offline · Phone has no internet', action: { id: 'reconnect', label: 'Retry' } });
+    expect(stationNotice(session({ status: 'offline' }), device({ connected: false, reachability: 'offline' }), NOW))
+      .toMatchObject({ text: 'Offline · Laptop not reachable', action: { id: 'reconnect' } });
+  });
+
+  it('shows "Connecting…" for a retry the user started from offline', () => {
+    expect(stationNotice(session({ status: 'connecting' }), device({ connected: false, connecting: true, reachability: 'connecting' }), NOW))
+      .toEqual({ text: 'Connecting to your laptop…', tone: 'busy' });
+  });
+
+  it('gives the header pill, the drawer device row and the bar the same laptop state', () => {
+    const cases: Array<[Partial<DeviceState>, SessionView['status'], string, string, RegExp]> = [
+      [{ connected: true, reachability: 'online' }, 'live', 'Online', 'Live', /^$/],
+      [{ connected: false, reachability: 'reconnecting' }, 'connecting', 'Reconnecting…', 'Reconnecting…', /Reconnecting/],
+      [{ connected: false, connecting: true, reachability: 'connecting' }, 'connecting', 'Connecting…', 'Connecting…', /Connecting/],
+      [{ connected: false, reachability: 'offline' }, 'offline', 'Offline', 'Offline', /^Offline ·/],
+    ];
+    for (const [over, status, deviceLabelText, pill, bar] of cases) {
+      const laptop = device(over);
+      expect(deviceStatus(laptop).label).toBe(deviceLabelText);
+      expect(deriveStatus({ status }, { laptop: laptopPresence(laptop, NOW).state }).label).toBe(pill);
+      expect(stationNotice(session({ status }), laptop, NOW)?.text ?? '').toMatch(bar);
+    }
   });
 });
 

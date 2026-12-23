@@ -86,10 +86,25 @@ export function toSessionView(session: Session): SessionView {
   };
 }
 
+/**
+ * Store sessions are immutable, so an unchanged session keeps its view (and the UI can skip it):
+ * a frame for one session must not rebuild every session's view.
+ */
+const sessionViews = new WeakMap<Session, SessionView>();
+
+function cachedSessionView(session: Session): SessionView {
+  let view = sessionViews.get(session);
+  if (!view) {
+    view = toSessionView(session);
+    sessionViews.set(session, view);
+  }
+  return view;
+}
+
 export const selectManagerSnapshot = createSelector(
   [selectReady, selectActiveId, selectAllSessions, selectDevices],
   (ready, activeId, sessions, devices): ManagerSnapshot => {
-    const views = sessions.map(toSessionView);
+    const views = sessions.map(cachedSessionView);
     const active = activeId ? sessions.find((session) => session.id === activeId) : undefined;
     return { ready, activeId: active?.id ?? null, sessions: views, devices: [...devices] };
   },

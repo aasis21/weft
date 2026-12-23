@@ -52,7 +52,7 @@ function createInProcessPeer({ onSend, onClose }) {
  * WebSocket peers on 127.0.0.1.
  */
 export function createRelayHub({ host = "127.0.0.1", createServer = (options) => new WebSocketServer(options),
-  pingIntervalMs = PEER_PING_INTERVAL_MS } = {}) {
+  pingIntervalMs = PEER_PING_INTERVAL_MS, now = Date.now } = {}) {
   const rooms = new Map();
   const peersGoneHandlers = new Map();
   let server = null;
@@ -126,9 +126,16 @@ export function createRelayHub({ host = "127.0.0.1", createServer = (options) =>
       server.on("connection", acceptSocket);
       server.on("error", () => { /* Per-connection errors are handled on each socket. */ });
       if (pingIntervalMs > 0) {
+        let lastTickAt = now();
         pingTimer = setInterval(() => {
+          // A late tick means Station's own loop stalled: the phone's pong may be waiting unread in
+          // the socket, so nobody is judged on that round; each peer just gets a fresh ping.
+          const at = now();
+          const late = at - lastTickAt > pingIntervalMs * 1.5;
+          lastTickAt = at;
           for (const socket of server.clients) {
-            if (socket.isAliveForRelay && !socket.isAliveForRelay()) socket.terminate();
+            const alive = socket.isAliveForRelay ? socket.isAliveForRelay() : true;
+            if (!alive && !late) socket.terminate();
             else socket.ping();
           }
         }, pingIntervalMs);

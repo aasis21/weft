@@ -19,6 +19,7 @@ import { EVENT_LOG_CAP, redactClipboardEvent } from '@/lib/eventLog';
 import type {
   ApprovalRequestMsg,
   DebugEvent,
+  DeviceReachability,
   DeviceSessionListCache,
   DeviceState,
   ElicitationRequestMsg,
@@ -194,6 +195,17 @@ const sessionsSlice = createSlice({
     deviceStationStatusSet(state, action: PayloadAction<{ channelId: string; status: StationStatus }>) {
       const device = findDevice(state, action.payload.channelId);
       if (device) device.stationStatus = action.payload.status;
+    },
+    deviceReachabilitySet(state, action: PayloadAction<{ channelId: string; reachability: DeviceReachability }>) {
+      const device = findDevice(state, action.payload.channelId);
+      if (device) device.reachability = action.payload.reachability;
+    },
+    /** The phone's own network went up or down (applies to every laptop). */
+    phoneNetworkSet(state, action: PayloadAction<{ online: boolean }>) {
+      for (const device of state.devices) {
+        if (action.payload.online) delete device.phoneOffline;
+        else device.phoneOffline = true;
+      }
     },
     deviceClipboardOpened(state, action: PayloadAction<string>) {
       const device = findDevice(state, action.payload);
@@ -576,6 +588,8 @@ export const {
   deviceConnectionSet,
   deviceSnapshotApplied,
   deviceStationStatusSet,
+  deviceReachabilitySet,
+  phoneNetworkSet,
   deviceClipboardOpened,
   deviceClipboardCleared,
   deviceClipboardStarted,

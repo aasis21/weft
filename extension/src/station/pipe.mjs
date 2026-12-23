@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { userInfo } from "node:os";
 import { isValidSessionId } from "@aasis21/weft-shared";
 import { ensureWeftHome, restrictToCurrentUser, weftHome } from "../weftHome.mjs";
+import { timeBlocking } from "../slowOperations.mjs";
 
 export const PIPE_MAX_FRAME_BYTES = 1024 * 1024;
 export const PIPE_HELLO_TIMEOUT_MS = 5_000;
@@ -263,7 +264,8 @@ export async function startStationPipeServer({
         }
       },
     });
-    socket.on("data", (chunk) => reader.push(chunk));
+    // Parsing and routing a session's frames run synchronously: name them if they ever block the loop.
+    socket.on("data", (chunk) => timeBlocking("pipe.data", () => reader.push(chunk)));
     socket.on("error", () => {});
     socket.on("close", () => {
       clearTimeout(helloTimer);

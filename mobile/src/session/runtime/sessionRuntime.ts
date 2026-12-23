@@ -43,7 +43,7 @@ import type {
 } from '@aasis21/weft-shared';
 import { App } from '@capacitor/app';
 import { connectStation, getSenderName, pairStation, type StationLink } from '@/lib/weftClient';
-import { StationClient, type SessionChannel, type StationConnection } from '@/lib/stationClient';
+import { OFFLINE_AFTER_MS, StationClient, type SessionChannel, type StationConnection } from '@/lib/stationClient';
 import {
   loadDevices,
   patchDevice,
@@ -70,7 +70,7 @@ import { creativeName } from '@/lib/sessionNames';
 import { DEMO_LAPTOP_NAME, startDemoStation } from '@/lib/demoStation';
 import { notifyApprovalRequest, notifyElicitationRequest, notifySessionEnded, notifyWaitingOnYou } from '@/lib/notifications';
 import { makeStore, type AppStore } from '@/app/store';
-import { emptySession, sessionKey, type DeviceState, type Session, type SessionMeta } from '@/session/model';
+import { emptySession, sessionKey, type DeviceReachability, type DeviceState, type Session, type SessionMeta } from '@/session/model';
 import type { ManagerSnapshot } from '@/session/view';
 import {
   approvalDismissed,
@@ -80,6 +80,8 @@ import {
   compactStatusReceived,
   debugAppended,
   deviceConnectionSet,
+  deviceReachabilitySet,
+  phoneNetworkSet,
   deviceDefaultSet,
   deviceErrorSet,
   deviceEventAppended,
@@ -125,6 +127,10 @@ import { WorkspaceClient } from './workspaceClient';
 
 const INITIAL_HISTORY_GRACE_MS = 700;
 const RESUME_DEBOUNCE_MS = 500;
+/** On return to the foreground, how long a laptop keeps its last shown state while it is verified. */
+const RESUME_VERIFY_MS = 5_000;
+/** The UI renders store changes at most this often (see subscribeView). */
+const VIEW_NOTIFY_MS = 32;
 const META_PERSIST_THROTTLE_MS = 1_500;
 const PERSIST_THROTTLE_MS = 800;
 /** Every paired laptop keeps a channel open, so the list is bounded. */
@@ -145,11 +151,13 @@ const WATCH_LEASES: Record<Exclude<WatchLevel, 'off'>, { leaseMs: number; renewM
 };
 /** A catch-up request that gets no page back is asked again after this long. */
 const CATCH_UP_RETRY_MS = 20_000;
+/** A state request that gets no snapshot back may be asked again after this long. */
+const STATE_RETRY_MS = 10_000;
 /** Station gives up on a launch when its token expires; the phone waits a little longer. */
 const LAUNCH_TIMEOUT_MS = STATION_TIMING.LAUNCH_TOKEN_TTL_MS + 30_000;
 const OFFLINE_SEND_MESSAGE = 'The laptop is offline. Weft sends it when the laptop is back.';
 
-type SessionTimer = 'settle' | 'catch-up' | 'save' | 'meta' | 'eventSave' | 'watch-renew' | 'listing';
+type SessionTimer = 'settle' | 'catch-up' | 'state' | 'save' | 'meta' | 'eventSave' | 'watch-renew' | 'listing';
 
 export type LaunchOutcome = { ok: true; sessionKey: string } | { ok: false; message: string };
 
@@ -220,6 +228,11 @@ function reportedTitle(message: EventEnvelope): string | undefined {
   return undefined;
 }
 
+/** The phone's own network state; the Android WebView keeps navigator.onLine current. */
+function phoneHasNetwork(): boolean {
+  return typeof navigator === 'undefined' || navigator.onLine !== false;
+}
+
 /** The wording for sessions of a laptop the phone cannot reach right now. */
 function laptopOfflineMessage(status: StationStatus | undefined): string {
   return stationStatusMessage(status) ?? 'Laptop offline';
@@ -262,6 +275,14 @@ export class SessionRuntime {
   /** Approvals/answers whose send is in flight: a second tap is ignored and a racing snapshot can't
    *  resurrect the dismissed card. */
   private readonly inFlightDecisions = new Set<string>();
+  /** Per laptop: when its "reconnecting"/"connecting" grace ends and it reads offline. */
+  private readonly offlineTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Laptops whose grace ended while the app was hidden: decided only after verifying on resume. */
+  private readonly offlineOnResume = new Set<string>();
+  /** Laptops the user asked to retry from "offline": a failed attempt reads offline again at once. */
+  private readonly userRetries = new Set<string>();
+  /** Sessions with a state request in flight, so a reconnect asks for each state once. */
+  private readonly stateInFlight = new Set<string>();
   private foreground = typeof document === 'undefined' || document.visibilityState !== 'hidden';
   private visibleChat: string | null | undefined;
   private initStarted = false;
@@ -283,6 +304,25 @@ export class SessionRuntime {
 
   // --- facade (useSyncExternalStore) -------------------------------------------------------------
   subscribe = (listener: () => void): (() => void) => this.store.subscribe(listener);
+  /**
+   * The React screens' subscription: a burst of store changes (a reconnect, a streaming reply)
+   * is coalesced into one notification per VIEW_NOTIFY_MS, so the UI renders once per burst
+   * instead of once per frame and the phone stays responsive.
+   */
+  subscribeView = (listener: () => void): (() => void) => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const unsubscribe = this.store.subscribe(() => {
+      if (timer !== null) return;
+      timer = setTimeout(() => {
+        timer = null;
+        listener();
+      }, VIEW_NOTIFY_MS);
+    });
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+      unsubscribe();
+    };
+  };
   getSnapshot = (): ManagerSnapshot => selectManagerSnapshot(this.store.getState());
 
   private activeId(): string | null {
@@ -355,7 +395,7 @@ export class SessionRuntime {
       protectChannelIds: activeKey ? [activeKey] : [],
     }).catch(() => {});
 
-    for (const device of devices) this.startStation(device.channelId, () => connectStation(device));
+    for (const device of devices) this.startStation(device.channelId, (signal) => connectStation(device, { signal }));
   }
 
   private async restoreSession(saved: SavedSession): Promise<void> {
@@ -442,21 +482,24 @@ export class SessionRuntime {
       connecting: true,
       events: prior?.events ?? (await loadEventLog(registered.channelId).catch(() => [])),
     }));
-    this.startStation(registered.channelId, this.firstLinkThen(link, () => connectStation(registered)));
+    this.startStation(registered.channelId, this.firstLinkThen(link, (signal) => connectStation(registered, { signal })));
     return registered.channelId;
   }
 
   /** Use an already-open link for the first dial and `reconnect` for every later one. */
-  private firstLinkThen(link: StationLink, reconnect: () => Promise<StationLink>): () => Promise<StationLink> {
+  private firstLinkThen(
+    link: StationLink,
+    reconnect: (signal: AbortSignal) => Promise<StationLink>,
+  ): (signal: AbortSignal) => Promise<StationLink> {
     let first: StationLink | null = link;
-    return () => {
+    return (signal) => {
       const next = first;
       first = null;
-      return next ? Promise.resolve(next) : reconnect();
+      return next ? Promise.resolve(next) : reconnect(signal);
     };
   }
 
-  private startStation(channelId: string, connect: () => Promise<StationLink>): void {
+  private startStation(channelId: string, connect: (signal: AbortSignal) => Promise<StationLink>): void {
     const station = new StationClient(
       {
         connect,
@@ -471,6 +514,9 @@ export class SessionRuntime {
     );
     this.stations.set(channelId, station);
     for (const session of this.sessionsOf(channelId)) this.openStream(session.id);
+    this.store.dispatch(phoneNetworkSet({ online: phoneHasNetwork() }));
+    this.setReachability(channelId, 'connecting');
+    this.armOffline(channelId, OFFLINE_AFTER_MS);
     station.start();
   }
 
@@ -478,13 +524,25 @@ export class SessionRuntime {
     const station = this.stations.get(channelId);
     if (!station) return;
     this.stations.delete(channelId);
+    this.clearOffline(channelId);
+    this.userRetries.delete(channelId);
     for (const session of this.sessionsOf(channelId)) this.closeStream(session.id);
     await station.stop();
   }
 
-  /** Retry a laptop now (Reconnect button, pull to refresh). */
+  /**
+   * Retry a laptop now (Retry, Reconnect, pull to refresh): redial at once with a fresh backoff.
+   * From "offline" it reads "Connecting…" until that attempt succeeds or fails.
+   */
   connectDevice(channelId: string): void {
-    this.stations.get(channelId)?.wake();
+    const station = this.stations.get(channelId);
+    if (!station) return;
+    if (!station.connected && this.device(channelId)?.reachability === 'offline') {
+      this.userRetries.add(channelId);
+      this.setReachability(channelId, 'connecting');
+      this.setSessionsReachable(channelId, false);
+    }
+    station.retry();
   }
 
   private sendDevice(channelId: string, message: EventEnvelope): Promise<void> {
@@ -507,6 +565,58 @@ export class SessionRuntime {
     for (const [channelId, station] of this.stations) station.setWatch(this.stationWatch(channelId));
   }
 
+  // --- laptop reachability: one state for every status surface ------------------------------------
+  private setReachability(channelId: string, reachability: DeviceReachability): void {
+    if (this.device(channelId)?.reachability === reachability) return;
+    this.store.dispatch(deviceReachabilitySet({ channelId, reachability }));
+  }
+
+  private armOffline(channelId: string, delay: number): void {
+    this.clearOffline(channelId);
+    this.offlineTimers.set(channelId, setTimeout(() => {
+      this.offlineTimers.delete(channelId);
+      if (this.stations.get(channelId)?.connected) return;
+      // Hidden, nobody sees the state, and timers there run late: decide after verifying on resume.
+      if (!this.foreground) {
+        this.offlineOnResume.add(channelId);
+        return;
+      }
+      this.goOffline(channelId);
+    }, delay));
+  }
+
+  private clearOffline(channelId: string): void {
+    const timer = this.offlineTimers.get(channelId);
+    if (timer) clearTimeout(timer);
+    this.offlineTimers.delete(channelId);
+    this.offlineOnResume.delete(channelId);
+  }
+
+  private goOffline(channelId: string): void {
+    this.clearOffline(channelId);
+    this.userRetries.delete(channelId);
+    this.setReachability(channelId, 'offline');
+    this.setSessionsReachable(channelId, false, laptopOfflineMessage(this.device(channelId)?.stationStatus));
+  }
+
+  /**
+   * Sessions of a laptop that is not connected: "connecting" while it is (re)connecting, "offline"
+   * with the reason once it is offline. Closed sessions stay closed.
+   */
+  private setSessionsReachable(channelId: string, connected: boolean, offlineMessage?: string): void {
+    for (const session of this.sessionsOf(channelId)) {
+      const status = session.connection.status;
+      if (status === 'ended' || (connected && status !== 'offline')) continue;
+      if (offlineMessage !== undefined) {
+        if (status !== 'offline' || session.connection.error !== offlineMessage) {
+          this.store.dispatch(statusSet({ id: session.id, status: 'offline', error: offlineMessage }));
+        }
+      } else if (status !== 'connecting') {
+        this.store.dispatch(statusSet({ id: session.id, status: 'connecting' }));
+      }
+    }
+  }
+
   private onStationConnection(channelId: string, state: StationConnection, error?: string): void {
     const now = this.clock();
     if (state === 'connecting') {
@@ -514,15 +624,17 @@ export class SessionRuntime {
       return;
     }
     if (state === 'connected') {
+      this.clearOffline(channelId);
+      this.userRetries.delete(channelId);
       this.store.dispatch(deviceConnectionSet({ channelId, connected: true, connecting: false }));
+      this.setReachability(channelId, 'online');
       this.devices.connectionChanged(channelId, true);
       // Sessions come back up once Station lists them in its snapshot.
-      for (const session of this.sessionsOf(channelId)) {
-        if (session.connection.status === 'offline') this.store.dispatch(statusSet({ id: session.id, status: 'connecting' }));
-      }
+      this.setSessionsReachable(channelId, true);
       return;
     }
-    const wasConnected = this.device(channelId)?.connected === true;
+    const device = this.device(channelId);
+    const wasConnected = device?.connected === true;
     this.store.dispatch(deviceConnectionSet({
       channelId, connected: false, connecting: false, ...(error ? { error } : {}),
     }));
@@ -532,20 +644,27 @@ export class SessionRuntime {
       if (lastSeenAt) void patchDevice(channelId, { lastSeenAt });
     }
     this.listed.delete(channelId);
-    const message = laptopOfflineMessage(this.device(channelId)?.stationStatus);
     for (const session of this.sessionsOf(channelId)) {
       this.watches.delete(session.id);
       this.awaitingListing.delete(session.id);
       this.catchUpInFlight.delete(session.id);
+      this.stateInFlight.delete(session.id);
       this.timersFor(session.id).clear('catch-up');
       this.timersFor(session.id).clear('watch-renew');
       this.timersFor(session.id).clear('listing');
-      if (session.connection.status !== 'ended') {
-        this.store.dispatch(statusSet({ id: session.id, status: 'offline', error: message }));
-      }
     }
+    const reachability = device?.reachability;
+    if (stationStatusMessage(device?.stationStatus) || this.userRetries.has(channelId) || reachability === 'offline') {
+      // Station said why it is not online, or the user's own retry failed: no grace.
+      this.goOffline(channelId);
+      return;
+    }
+    if (reachability === 'online' || reachability === undefined) {
+      this.setReachability(channelId, 'reconnecting');
+      this.armOffline(channelId, OFFLINE_AFTER_MS);
+    }
+    this.setSessionsReachable(channelId, false);
   }
-
   private onStationFrame(channelId: string, frame: StationFrame): void {
     this.noteSeen(channelId);
     if (frame.eventSubtype !== STATION_FRAME.WATCH) this.recordDeviceEvent(channelId, 'in', frame);
@@ -723,6 +842,7 @@ export class SessionRuntime {
 
   private closeStream(key: string): void {
     this.streams.get(key)?.();
+    this.stateInFlight.delete(key);
     this.streams.delete(key);
     this.forgetWatch(key);
     this.catchUpInFlight.delete(key);
@@ -742,7 +862,6 @@ export class SessionRuntime {
     if (!session) return;
     this.store.dispatch(statusSet({ id: key, status: 'live' }));
     this.settleToolsPending.add(key);
-    this.catchUpInFlight.delete(key);
     // Its relay starts at "off": the watch was forgotten when the session went down or the snapshot came.
     this.updateWatches();
     this.requestState(key);
@@ -1036,9 +1155,12 @@ export class SessionRuntime {
   }
 
   // --- catch-up ----------------------------------------------------------------------------------
+  /** One state request at a time per session: a reconnect's watch and listing both ask for it. */
   private requestState(key: string): void {
-    if (!this.chatIsVisible(key) || !this.streamable(key)) return;
-    void this.send(key, stateRequest()).catch(() => {});
+    if (!this.chatIsVisible(key) || !this.streamable(key) || this.stateInFlight.has(key)) return;
+    this.stateInFlight.add(key);
+    void this.send(key, stateRequest()).catch(() => this.stateInFlight.delete(key));
+    this.timersFor(key).arm('state', () => this.stateInFlight.delete(key), STATE_RETRY_MS);
   }
 
   private requestCatchUp(key: string): void {
@@ -1247,6 +1369,10 @@ export class SessionRuntime {
       }
     }
 
+    if (message.eventType === EVENT_TYPE.CONTROL && message.eventSubtype === SUBTYPE.CONTROL.STATE_SNAPSHOT) {
+      this.stateInFlight.delete(key);
+      this.timersFor(key).clear('state');
+    }
     // Phone-local receipt time: downstream liveness math must never compare the laptop's clock.
     message.receivedAt = this.clock();
     const prevCwd = before.meta.cwd;
@@ -1344,6 +1470,7 @@ export class SessionRuntime {
   /** Ask the laptop for the thread again, on purpose (thread menu, pull to refresh). */
   reloadHistory(key: string): void {
     this.catchUpInFlight.delete(key);
+    this.stateInFlight.delete(key);
     this.requestState(key);
     this.requestCatchUp(key);
   }
@@ -1821,6 +1948,11 @@ export class SessionRuntime {
     this.foreground = true;
     this.syncStationWatches();
     for (const station of this.stations.values()) station.wake();
+    // A laptop whose grace ran out while hidden keeps its last shown state while the wake verifies it.
+    for (const channelId of [...this.offlineOnResume]) {
+      this.offlineOnResume.delete(channelId);
+      this.armOffline(channelId, RESUME_VERIFY_MS);
+    }
     // Coming to the foreground raises the visible chat to detail, which refreshes it.
     this.resendWatches();
     const active = this.activeId();
@@ -1832,7 +1964,12 @@ export class SessionRuntime {
   };
 
   private handleOnline = (): void => {
+    this.store.dispatch(phoneNetworkSet({ online: true }));
     for (const station of this.stations.values()) station.wake();
+  };
+
+  private handleOffline = (): void => {
+    this.store.dispatch(phoneNetworkSet({ online: false }));
   };
 
   private handleHide = (event?: Event): void => {
@@ -1851,6 +1988,7 @@ export class SessionRuntime {
       this.resumeCleanups.push(() => target.removeEventListener(type, handler));
     };
     listen(window, 'online', this.handleOnline);
+    listen(window, 'offline', this.handleOffline);
     listen(window, 'pageshow', this.handleResume);
     listen(window, 'pagehide', this.handleHide);
     if (typeof document !== 'undefined') {
@@ -1883,6 +2021,8 @@ export class SessionRuntime {
     this.timers.clear();
     for (const timer of this.deviceEventTimers.values()) clearTimeout(timer);
     this.deviceEventTimers.clear();
+    for (const timer of this.offlineTimers.values()) clearTimeout(timer);
+    this.offlineTimers.clear();
     for (const client of this.workspaceClients.values()) client.dispose();
     this.workspaceClients.clear();
     for (const pending of this.launches.values()) clearTimeout(pending.timer);

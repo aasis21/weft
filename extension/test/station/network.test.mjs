@@ -473,6 +473,48 @@ describe("relay hub", () => {
     }
   });
 
+  test("never judges the phone on a ping round that Station's own event-loop lag delayed", async () => {
+    const { EventEmitter } = await import("node:events");
+    const server = new EventEmitter();
+    server.clients = new Set();
+    server.address = () => ({ port: 1234 });
+    server.close = (done) => done?.();
+    const phone = Object.assign(new EventEmitter(), { readyState: 1, pings: 0, terminated: false });
+    phone.ping = () => { phone.pings += 1; };
+    phone.terminate = () => { phone.terminated = true; };
+    phone.close = () => {};
+    let clock = 0;
+    const interval = 20;
+    const hub = createRelayHub({
+      pingIntervalMs: interval, now: () => clock,
+      createServer: () => { setImmediate(() => server.emit("listening")); return server; },
+    });
+    await hub.listen(0);
+    server.emit("connection", phone, { url: "/?channelId=room-1" });
+    server.clients.add(phone);
+    const tick = async (advance) => {
+      clock += advance;
+      const pings = phone.pings;
+      for (let waited = 0; phone.pings === pings && !phone.terminated && waited < 1_000; waited += 5) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    };
+    try {
+      await tick(interval); // First round: pinged, no pong yet (it is unread behind the lag).
+      assert.equal(phone.pings, 1);
+      await tick(interval * 5); // Station lagged: the round is late, so the phone gets a fresh ping.
+      assert.equal(phone.terminated, false);
+      assert.equal(phone.pings, 2);
+      phone.emit("pong");
+      await tick(interval); // It answered: kept.
+      assert.equal(phone.terminated, false);
+      await tick(interval); // A punctual round with no answer since: a dead peer is still closed.
+      assert.equal(phone.terminated, true);
+    } finally {
+      await hub.close();
+    }
+  });
+
   test("closes a connection that names no channel", async () => {
     const hub = createRelayHub({ pingIntervalMs: 0 });
     const port = await hub.listen(0);

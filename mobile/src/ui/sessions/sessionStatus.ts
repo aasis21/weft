@@ -1,4 +1,5 @@
 import type { SessionView } from '@/session/view';
+import type { DeviceReachability } from '@/session/model';
 import type { TimelineState } from '@/lib/timeline';
 
 /**
@@ -54,10 +55,13 @@ export interface DerivedStatus {
  */
 export function deriveStatus(
   view: Pick<SessionView, 'status' | 'archived'>,
-  opts: { busy?: boolean; activity?: ComposerActivity } = {},
+  opts: { busy?: boolean; activity?: ComposerActivity; laptop?: DeviceReachability } = {},
 ): DerivedStatus {
   const { status, archived } = view;
   if (status === 'ended') return { label: 'Closed', tone: 'ended', active: false };
+  // The laptop's own state (with its reconnect grace) speaks for every session it is not serving.
+  if (status !== 'live' && opts.laptop === 'reconnecting') return { label: 'Reconnecting…', tone: 'connecting', active: true };
+  if (status !== 'live' && opts.laptop === 'offline') return { label: 'Offline', tone: 'error', active: false };
   if (status === 'offline') return { label: 'Offline', tone: 'error', active: false };
   if (archived) return { label: 'Archived', tone: 'archived', active: false };
   if (status === 'connecting') return { label: 'Connecting…', tone: 'connecting', active: true };

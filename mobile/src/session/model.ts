@@ -131,6 +131,9 @@ export interface SessionMeta {
   addedAt: number;
 }
 
+/** `online`: a proven link. `connecting`: first dial or a user retry. `reconnecting`: a healthy link dropped moments ago. */
+export type DeviceReachability = 'online' | 'connecting' | 'reconnecting' | 'offline';
+
 export interface DeviceState extends RegisteredDevice {
   /** The in-app demo laptop: never persisted. */
   demo?: boolean;
@@ -143,6 +146,14 @@ export interface DeviceState extends RegisteredDevice {
   connected: boolean;
   /** A connection attempt is in progress. */
   connecting: boolean;
+  /**
+   * The laptop's state as every status surface shows it (header, drawer row, session bar), with
+   * hysteresis: a dropped link reads `reconnecting` for OFFLINE_AFTER_MS before `offline`.
+   * Runtime-only; absent means "derive from connected/connecting".
+   */
+  reachability?: DeviceReachability;
+  /** The phone itself reports no network. Runtime-only. */
+  phoneOffline?: boolean;
   /** Last connection error or policy denial worth showing on the device screens. */
   error?: string;
   /** Current page-scoped telemetry lease and newest accepted snapshot. Runtime-only. */

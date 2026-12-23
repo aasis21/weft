@@ -62,7 +62,7 @@ export function SettingsScreen({ onClose, laptopVersion, onOpenDrawer }: Setting
   // Read the devices straight off the runtime rather than threading a prop through all four call
   // sites: Settings opens from a session, a device, the devices list and the drawer, and only one
   // of those knows about a laptop at all.
-  const snapshot = useSyncExternalStore(sessionRuntime.subscribe, sessionRuntime.getSnapshot);
+  const snapshot = useSyncExternalStore(sessionRuntime.subscribeView, sessionRuntime.getSnapshot);
   const deviceVersions = sortDevices(snapshot.devices).map((device) => ({
     channelId: device.channelId,
     name: deviceLabel(device),

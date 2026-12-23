@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ATTENTION_CAPABILITY,
   channelDown,
+  channelUp,
+  sessionStatus,
   DENIAL_REASON,
   SESSION_FILES_CAPABILITY,
   LAUNCH_STATE,
@@ -14,6 +17,7 @@ import {
   watchState,
 } from '@aasis21/weft-shared';
 import { upsertDevice } from '@/lib/devices';
+import { OFFLINE_AFTER_MS } from '@/lib/stationClient';
 import { createDemoBus } from '@/lib/demoStation';
 import { loadSessions, upsertSession } from '@/lib/sessions';
 import { saveTranscript } from '@/lib/transcripts';
@@ -134,6 +138,145 @@ describe('session runtime over the Station channel', () => {
   });
 
   describe('laptop reachability', () => {
+    it('reads "Reconnecting…" through a brief drop and never offline when it comes back quickly', async () => {
+      const a = await h.pair('s-a');
+      const seen: string[] = [];
+      const unsubscribe = h.manager.subscribe(() => {
+        const device = h.snapshot().devices[0];
+        if (device?.reachability) seen.push(device.reachability);
+        if (h.byKey(a.key)?.status === 'offline') seen.push('session-offline');
+      });
+      stations.connectFailures = 2;
+      h.station().drop();
+      await h.flush();
+      expect(h.snapshot().devices[0]).toMatchObject({ connected: false, reachability: 'reconnecting' });
+      expect(h.byKey(a.key)?.status).toBe('connecting');
+
+      await vi.advanceTimersByTimeAsync(5_000);
+      await h.snapshotFrom();
+      unsubscribe();
+      expect(h.snapshot().devices[0]?.reachability).toBe('online');
+      expect(h.byKey(a.key)?.status).toBe('live');
+      expect(seen).not.toContain('offline');
+      expect(seen).not.toContain('session-offline');
+    });
+
+    it('reads offline after OFFLINE_AFTER_MS without a proven link, and Retry shows Connecting then redials', async () => {
+      const a = await h.pair('s-a');
+      stations.connectFailures = 100;
+      h.station().drop();
+      await h.flush();
+      await vi.advanceTimersByTimeAsync(OFFLINE_AFTER_MS - 1_000);
+      expect(h.snapshot().devices[0]?.reachability).toBe('reconnecting');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(h.snapshot().devices[0]?.reachability).toBe('offline');
+      expect(h.byKey(a.key)).toMatchObject({ status: 'offline', error: 'Laptop offline' });
+
+      const links = stations.forChannel(LAPTOP).length;
+      stations.connectFailures = 0;
+      h.manager.connectDevice(LAPTOP);
+      expect(h.snapshot().devices[0]).toMatchObject({ reachability: 'connecting' });
+      expect(h.byKey(a.key)?.status).toBe('connecting');
+      await h.flush();
+      expect(stations.forChannel(LAPTOP)).toHaveLength(links + 1);
+      await h.snapshotFrom();
+      expect(h.snapshot().devices[0]?.reachability).toBe('online');
+    });
+
+    it('reads offline again at once when the retry the user asked for fails', async () => {
+      await h.pair('s-a');
+      stations.connectFailures = 100;
+      h.station().drop();
+      await h.flush();
+      await vi.advanceTimersByTimeAsync(OFFLINE_AFTER_MS);
+      h.manager.connectDevice(LAPTOP);
+      expect(h.snapshot().devices[0]?.reachability).toBe('connecting');
+      await h.flush();
+      expect(h.snapshot().devices[0]?.reachability).toBe('offline');
+    });
+
+    it('says the phone has no internet when the phone itself is offline', async () => {
+      await h.init();
+      await h.pair('s-a');
+      window.dispatchEvent(new Event('offline'));
+      expect(h.snapshot().devices[0]?.phoneOffline).toBe(true);
+      window.dispatchEvent(new Event('online'));
+      expect(h.snapshot().devices[0]?.phoneOffline).toBeUndefined();
+    });
+
+    it('keeps the last shown state for a few seconds after returning from the background', async () => {
+      await h.init();
+      await h.pair('s-a');
+      window.dispatchEvent(new Event('pagehide'));
+      stations.connectFailures = 100;
+      h.station().drop();
+      await h.flush();
+      await vi.advanceTimersByTimeAsync(OFFLINE_AFTER_MS * 2);
+      expect(h.snapshot().devices[0]?.reachability).toBe('reconnecting');
+
+      window.dispatchEvent(new Event('pageshow'));
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(h.snapshot().devices[0]?.reachability).toBe('reconnecting');
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(h.snapshot().devices[0]?.reachability).toBe('offline');
+    });
+
+    it('reconnects cheaply: only the open chat asks for state and catch-up, once each', async () => {
+      const ids = ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8'];
+      for (const id of ids) await h.pair(id);
+      h.manager.setActive(`${LAPTOP}:s1`);
+      h.station().drop();
+      await h.flush();
+      const link = h.station();
+      await h.snapshotFrom();
+      for (const id of ids) link.session(id).emit(channelUp('/repo', id, [ATTENTION_CAPABILITY]));
+      for (const id of ids) {
+        link.session(id).emit(sessionStatus({ busy: false, epoch: 'e', cursor: 9, pendingApprovals: 0, pendingForms: 0 }));
+      }
+      await h.flush();
+
+      expect(link.session('s1').sentOfKind('control.state_request')).toHaveLength(1);
+      expect(link.session('s1').sentOfKind('control.catch_up_request')).toHaveLength(1);
+      for (const id of ids.slice(1)) {
+        expect(link.session(id).sentOfKind('control.state_request')).toHaveLength(0);
+        expect(link.session(id).sentOfKind('control.catch_up_request')).toHaveLength(0);
+        expect(link.session(id).sentOfKind('control.watch_request').at(-1)).toMatchObject({ level: 'compact' });
+      }
+    });
+
+    it('still alerts for an approval in a background session after a reconnect', async () => {
+      await h.pair('s1');
+      const b = await h.pair('s2');
+      h.manager.setActive(`${LAPTOP}:s1`);
+      h.station().drop();
+      await h.flush();
+      await h.snapshotFrom();
+      h.station().session('s2').emit(sessionStatus({ busy: true, epoch: 'e', cursor: 3, pendingApprovals: 1, pendingForms: 0 }));
+      await h.flush();
+      expect(h.byKey(b.key)?.needsAttention).toBe(1);
+      expect(notificationSpies().notifyWaitingOnYou).toHaveBeenCalledWith('approval', `${b.key}:approvals:1`);
+    });
+
+    it('renders a burst of frames once: the screens get one coalesced notification', async () => {
+      const a = await h.pair('s-a');
+      const view = vi.fn();
+      const stop = h.manager.subscribeView(view);
+      for (let i = 0; i < 50; i += 1) a.client.emit(B.assistantMessage(`delta ${i}`, `m${i}`));
+      expect(view).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(40);
+      expect(view).toHaveBeenCalledTimes(1);
+      stop();
+    });
+    it('keeps the view of every session it did not touch, so one busy stream does not rebuild them all', async () => {
+      const a = await h.pair('s-a');
+      const b = await h.pair('s-b');
+      const before = h.byKey(b.key);
+      a.client.emit(B.assistantMessage('streaming', 'm1'));
+      await h.flush();
+      expect(h.byKey(b.key)).toBe(before);
+      expect(h.byKey(a.key)).not.toBe(before);
+    });
+
     it('takes sessions offline with the Station status wording, then back up on the next snapshot', async () => {
       const a = await h.pair('s-a');
       h.station().emitStation(stationStatus(STATION_STATUS.WAITING_NETWORK));

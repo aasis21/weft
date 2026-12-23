@@ -47,6 +47,7 @@ vi.mock('@/session/runtime/instance', () => {
     sessionRuntime: {
       setChatVisible: runtime.setChatVisible,
       subscribe: () => () => {},
+      subscribeView: () => () => {},
       getSnapshot: () => runtime.snapshot,
       init: () => Promise.resolve(),
       connectDevice: noOp,

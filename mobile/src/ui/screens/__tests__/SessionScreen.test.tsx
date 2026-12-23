@@ -171,7 +171,7 @@ describe('SessionScreen station status', () => {
       onReconnectLaptop,
     });
     const bar = screen.getByRole('status');
-    expect(bar).toHaveTextContent('Laptop offline · last seen 5m ago');
+    expect(bar).toHaveTextContent('Offline · Laptop not reachable · last seen 5m ago');
     fireEvent.click(within(bar).getByRole('button', { name: 'Retry' }));
     expect(onReconnectLaptop).toHaveBeenCalledWith('station-1');
   });

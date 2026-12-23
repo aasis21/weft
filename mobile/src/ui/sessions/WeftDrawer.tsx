@@ -3,7 +3,7 @@ import type { SessionView } from '@/session/view';
 import type { DeviceState } from '@/session/model';
 import { deriveStatus, isWorking } from './sessionStatus';
 import { fmtRelative, groupDrawerSessions, lastActivity } from './chatSwitcher';
-import { deviceLabel, deviceStatus, folderCountLabel, formatLastSeen, sortDevices } from '@/ui/screens/deviceDisplay';
+import { deviceLabel, deviceStatus, folderCountLabel, formatLastSeen, laptopPresence, sortDevices } from '@/ui/screens/deviceDisplay';
 import { DeviceAvatar, PlayGlyph } from '@/ui/screens/deviceGlyphs';
 import { WeftMark } from '@/ui/brand/WeftMark';
 import { useNowTick } from '@/ui/hooks/useNowTick';
@@ -307,7 +307,10 @@ export function WeftDrawer({
     const activity = lastActivity(session);
     const sourceDevice = devices?.find((device) => device.channelId === session.meta.deviceChannelId);
     const sourceDeviceName = sourceDevice ? deviceLabel(sourceDevice) : undefined;
-    const derived = deriveStatus(session, { busy: isWorking(session.timeline) });
+    const derived = deriveStatus(session, {
+      busy: isWorking(session.timeline),
+      ...(sourceDevice ? { laptop: laptopPresence(sourceDevice).state } : {}),
+    });
     // Active + Offline rows convey state purely through the leading .status-dot (colour/blink),
     // so the sub-line drops the text pill. Archived-group rows (Archived / Ended / Initializing…)
     // keep the text label since those are informational states, not a live pulse.

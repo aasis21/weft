@@ -39,10 +39,16 @@ local diagnostic log (`~/.weft/station.log`). Three lines locate a freeze:
   than its threshold (500 ms for blocking calls; longer for network probes and `devtunnel` commands).
   `sync=true` means it blocked the event loop for that long; `ok=false error=ETIMEDOUT` means a worker
   did not answer in time.
-- `station.event_loop_lag delayMs=<n> lastOperation=<name> lastOperationMs=<n>`: the watchdog's
-  timer fired more than 2 s late. `lastOperation` is the slowest blocking call since the previous
-  tick (or the most recent wrapped call), the most likely culprit; `none` means nothing wrapped
-  ran. `station.event_loop_stalled`, logged just before the watchdog exits, carries the same fields.
+- `station.event_loop_lag delayMs=<n> lastOperation=<name> lastOperationMs=<n> cpuMs=<n> gcMs=<n> heapMb=<n>`:
+  the watchdog's timer fired more than 2 s late. `lastOperation` is the slowest blocking call since
+  the previous tick (or the most recent wrapped call), the most likely culprit; `none` means nothing
+  wrapped ran. Phone frame handlers (`phone.frame.station|session|control`), the traffic log
+  (`traffic.observe`) and session pipe input (`pipe.data`) are wrapped too. `cpuMs` is the CPU time
+  Station used in that interval (about 5 s plus the delay), `gcMs` its garbage-collection time and
+  `heapMb` its heap. A delay with little CPU means Station was not scheduled at all (the laptop was
+  overloaded, throttled or suspending it), not that Station's code blocked; CPU close to the delay
+  with a large `gcMs` points at memory. `station.event_loop_stalled`, logged just before the
+  watchdog exits, carries the same fields.
 - `station.startup.stage phase=<name> durationMs=<n> elapsedMs=<n>`, one per startup phase, then
   `station.ready startupMs=<n>`: a slow start names the phase that took the time.
 
@@ -93,10 +99,25 @@ Control Center, and sends changes to the connected phone.
 ## The phone side
 
 - One encrypted channel per laptop carries every session. The phone sends a heartbeat
-  every 20 s in the foreground and every 120 s in the background and reconnects when a
-  reply does not arrive within 10 s. Station treats the phone as gone when its connection to
+  every 20 s in the foreground and every 120 s in the background. Any frame from the laptop
+  proves the link alive, counted as it reaches the socket, so a busy phone whose pong is still
+  queued behind other frames keeps its link. With no frame at all within 10 s of a heartbeat
+  the phone re-pings once and waits 5 s more before reconnecting, so a dead socket is noticed
+  within about 35 s in the foreground. On returning to the foreground the phone lets queued
+  frames be handled first, restarts these timers and then pings. Station treats the phone as gone when its connection to
   the Dev Tunnel relay closes, after 45 s without any frame while the app is in the
   foreground (and then checks the tunnel at once), or after 6 minutes without any frame.
+  The relay's own WebSocket ping (every 60 s) never closes the phone's socket on a round that
+  Station's event-loop lag delayed.
+- The phone shows one laptop state everywhere (session header, drawer and device rows, the bar
+  above the composer): **Online**; **Reconnecting…** for up to 30 s after a working link drops
+  while it redials; then **Offline** with the reason (the phone has no internet, the laptop is
+  not reachable with when it was last seen, or the Station status below) and Retry. Retry
+  redials at once and shows **Connecting…**. A laptop that went quiet while the app was hidden
+  keeps its last shown state for up to 5 s after the app returns while it is checked.
+- After a reconnect only the chat on screen asks for its state and catch-up; other sessions
+  update from their status summaries (busy, unread, approvals and questions, which still notify)
+  and catch up when opened.
 - Each phone frame extends a 60-minute lease. When it expires, Station slows its tunnel
   checks; a new frame wakes it again.
 - While no phone is connected, sessions send nothing. Each session keeps writing its

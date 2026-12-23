@@ -20,6 +20,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { createHash } from "node:crypto";
 import { homedir, networkInterfaces } from "node:os";
 import { isAbsolute, join, posix, resolve, win32 } from "node:path";
+import { PerformanceObserver } from "node:perf_hooks";
 import { promisify } from "node:util";
 import { appendStationLog } from "../stationLog.mjs";
 import { blockingOperationSince, timeAsync } from "../slowOperations.mjs";
@@ -679,7 +680,7 @@ export function createWakeDetector({
  */
 export function createEventLoopWatchdog({
   onStall = () => {}, onResume = () => {}, onLag = () => {}, intervalMs = 5_000, stallMs = 60_000, slowMs = 15_000,
-  slowTicksBeforeStall = 3, lagWarnMs = 2_000,
+  slowTicksBeforeStall = 3, lagWarnMs = 2_000, sample = () => ({}),
   now = Date.now, monotonicNow = () => performance.now(), platform = process.platform,
   setTimer = (callback, ms) => setInterval(callback, ms), clearTimer = (timer) => clearInterval(timer),
 } = {}) {
@@ -690,6 +691,7 @@ export function createEventLoopWatchdog({
   const watchdog = {
     tick() {
       const wall = now();
+      const measured = sample();
       const monotonic = monotonicNow();
       const lagMs = wall - lastWall - intervalMs;
       const monotonicLagMs = monotonic - lastMonotonic - intervalMs;
@@ -699,18 +701,18 @@ export function createEventLoopWatchdog({
         const suspended = platform === "win32" || monotonicLagMs < lagMs - stallMs / 2;
         slowTicks = 0;
         if (suspended) {
-          onResume({ lagMs });
+          onResume({ lagMs, ...measured });
           return "resumed";
         }
-        onStall({ lagMs, reason: "event-loop-blocked" });
+        onStall({ lagMs, reason: "event-loop-blocked", ...measured });
         return "stalled";
       }
       slowTicks = lagMs > slowMs ? slowTicks + 1 : 0;
       if (slowTicks >= slowTicksBeforeStall) {
-        onStall({ lagMs, reason: "event-loop-slow" });
+        onStall({ lagMs, reason: "event-loop-slow", ...measured });
         return "stalled";
       }
-      if (lagMs > lagWarnMs) onLag({ lagMs });
+      if (lagMs > lagWarnMs) onLag({ lagMs, ...measured });
       return "ok";
     },
     start() {
@@ -729,24 +731,73 @@ export function createEventLoopWatchdog({
 }
 
 /**
+ * What the process itself did during one watchdog interval: CPU time used, time spent in garbage
+ * collection, and the current heap. A lag with little CPU means Station was not scheduled (the
+ * machine was busy, throttled or suspending it); a lag with CPU close to the delay means Station's
+ * own code or GC blocked the loop.
+ */
+export function createLoopPressureMeter({
+  cpuUsage = (previous) => process.cpuUsage(previous),
+  heapUsed = () => process.memoryUsage().heapUsed,
+  observeGc = defaultGcObserver,
+} = {}) {
+  let lastCpu = cpuUsage();
+  let gcMs = 0;
+  const stopGc = observeGc((ms) => { gcMs += ms; });
+  return {
+    sample() {
+      const used = cpuUsage(lastCpu);
+      lastCpu = cpuUsage();
+      const fields = { cpuMs: Math.round((used.user + used.system) / 1000), gcMs: Math.round(gcMs) };
+      gcMs = 0;
+      return fields;
+    },
+    heapMb: () => Math.round(heapUsed() / (1024 * 1024)),
+    stop: () => stopGc(),
+  };
+}
+
+function defaultGcObserver(onPause) {
+  try {
+    const observer = new PerformanceObserver((list) => {
+      for (const entry of list.getEntries()) onPause(entry.duration);
+    });
+    observer.observe({ entryTypes: ["gc"] });
+    return () => observer.disconnect();
+  } catch {
+    return () => {};
+  }
+}
+
+/**
  * Start the worker's event-loop watchdog: a lag over 2 s is logged as `station.event_loop_lag`,
  * a stall is logged, then the process exits with code 70. Both name the wrapped operation most
- * likely behind it; the exit flushes the queued log first (stationLog.mjs).
+ * likely behind it, with the CPU and GC time Station used in that interval and its heap
+ * (`cpuMs`, `gcMs`, `heapMb`); the exit flushes the queued log first (stationLog.mjs).
  */
-export function startEventLoopWatchdog({ baseDir, exit = (code) => process.exit(code), log, ...timing } = {}) {
+export function startEventLoopWatchdog({ baseDir, exit = (code) => process.exit(code), log, pressure = createLoopPressureMeter(), ...timing } = {}) {
   const write = log ?? ((event, fields, level) => appendStationLog(event, fields, { level, ...(baseDir ? { baseDir } : {}) }));
   const culprit = () => {
     const operation = blockingOperationSince();
     return operation ? { lastOperation: operation.name, lastOperationMs: operation.ms } : { lastOperation: "none" };
   };
-  return createEventLoopWatchdog({
+  const stop = createEventLoopWatchdog({
     ...timing,
-    onLag: ({ lagMs }) => write("station.event_loop_lag", { delayMs: Math.round(lagMs), ...culprit() }, "warn"),
-    onStall: ({ lagMs, reason }) => {
-      write("station.event_loop_stalled", { delayMs: Math.round(lagMs), reason, ...culprit() }, "error");
+    sample: () => pressure.sample(),
+    onLag: ({ lagMs, cpuMs, gcMs }) => write("station.event_loop_lag", {
+      delayMs: Math.round(lagMs), ...culprit(), cpuMs, gcMs, heapMb: pressure.heapMb(),
+    }, "warn"),
+    onStall: ({ lagMs, reason, cpuMs, gcMs }) => {
+      write("station.event_loop_stalled", {
+        delayMs: Math.round(lagMs), reason, ...culprit(), cpuMs, gcMs, heapMb: pressure.heapMb(),
+      }, "error");
       exit(70);
     },
   }).start();
+  return () => {
+    stop();
+    pressure.stop();
+  };
 }
 
 const EXIT_CODE_MEANINGS = new Map([

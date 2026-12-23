@@ -436,13 +436,13 @@ export function createStation({
       transport: network.transport,
       key,
       identity: { channelId: pairing.channelId, senderId: SENDER_ID, senderName: stationDeviceName },
-      observer: traffic.observe,
+      observer: (entry) => timeBlocking("traffic.observe", () => traffic.observe(entry)),
     });
     channel = bound;
     channelSubscriptions = [
-      bound.onEvent(STATION_TOPIC.STATION, (message) => handleStationFrame(message, bound)),
-      bound.onEvent(STATION_TOPIC.SESSION, (message) => handleSessionFrame(message, bound)),
-      bound.onEvent(EVENT_TYPE.CONTROL, (message) => handleControl(message, bound)),
+      bound.onEvent(STATION_TOPIC.STATION, (message) => timeBlocking("phone.frame.station", () => handleStationFrame(message, bound))),
+      bound.onEvent(STATION_TOPIC.SESSION, (message) => timeBlocking("phone.frame.session", () => handleSessionFrame(message, bound))),
+      bound.onEvent(EVENT_TYPE.CONTROL, (message) => timeBlocking("phone.frame.control", () => handleControl(message, bound))),
     ];
     traffic.note("phone_connected");
     safeLog("phone.bound", {});

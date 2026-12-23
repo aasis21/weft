@@ -29,10 +29,21 @@ const RECONNECT_BASE_MS = 1_000;
  * hello reply for about 6 s after a restart so that redialling sessions are included.
  */
 export const SNAPSHOT_TIMEOUT_MS = 12_000;
+/**
+ * A link that missed a pong and delivered nothing else gets one immediate re-ping and this long to
+ * answer before it is dropped. With the foreground ping cadence a dead socket is noticed within
+ * PING_FOREGROUND_MS + PONG_TIMEOUT_MS + PONG_GRACE_MS (about 35 s, typically 15–25 s).
+ */
+export const PONG_GRACE_MS = 5_000;
+/**
+ * After a healthy link drops, the laptop reads "Reconnecting…" this long before "Offline": short
+ * drops (tunnel blips, a busy phone) never flash Offline.
+ */
+export const OFFLINE_AFTER_MS = 30_000;
 
 export interface StationClientOptions {
-  /** Dial the Station and complete the pairing handshake. */
-  connect(): Promise<StationLink>;
+  /** Dial the Station and complete the pairing handshake. An aborted signal abandons the attempt. */
+  connect(signal: AbortSignal): Promise<StationLink>;
   appVersion?: string | null;
   watch?: StationWatch;
   /** Jitter source, injectable for deterministic tests. */
@@ -78,8 +89,20 @@ export class StationClient {
   private pongTimer: ReturnType<typeof setTimeout> | null = null;
   private renewTimer: ReturnType<typeof setInterval> | null = null;
   private snapshotTimer: ReturnType<typeof setTimeout> | null = null;
+  private resumeTimer: ReturnType<typeof setTimeout> | null = null;
+  private dialAbort: AbortController | null = null;
   private pingSeq = 0;
+  /** The newest unanswered ping; a pong for any outstanding ping counts. */
   private awaitingPong: string | null = null;
+  private readonly outstandingPings = new Set<string>();
+  /**
+   * Inbound frames seen on the current link, counted as they reach the socket (before decryption)
+   * when the link reports that, else as they are handled. Any frame is proof of life: a busy or
+   * throttled phone may still have the pong queued behind them.
+   */
+  private inbound = 0;
+  private inboundAtPing = 0;
+  private snapshotExtended = false;
   /** Something arrived on the current link, so it is known to work end to end. */
   private proven = false;
   private watch: StationWatch;
@@ -115,7 +138,7 @@ export class StationClient {
   async stop(): Promise<void> {
     this.stopped = true;
     this.clearRetry();
-    this.dialing = 0;
+    this.abortDial();
     this.attempt += 1;
     const link = this.link;
     this.detach();
@@ -125,17 +148,47 @@ export class StationClient {
 
   /**
    * A reconnect trigger fired (app foreground, network online). Dial now if offline, resetting the
-   * backoff; if connected, check the link with an immediate ping.
+   * backoff. With a link, its liveness timers restart: after a suspension the timers and the
+   * messages that arrived meanwhile are released together, so the messages are handled first (one
+   * macrotask later), then the link is checked with a fresh ping.
    */
   wake(): void {
     if (this.stopped) return;
-    if (this.link) {
-      if (!this.awaitingPong) this.ping();
+    const link = this.link;
+    if (link) {
+      this.clearLivenessTimers();
+      if (this.snapshotTimer) this.armSnapshotTimer(link);
+      if (this.resumeTimer) return;
+      this.resumeTimer = setTimeout(() => {
+        this.resumeTimer = null;
+        if (link === this.link) this.ping();
+      }, 0);
       return;
     }
     this.failures = 0;
     if (this.dialing) return;
     this.clearRetry();
+    this.dial();
+  }
+
+  /**
+   * The user asked to retry: redial right now with a fresh backoff, abandoning any dial in flight
+   * and any link that has not delivered its snapshot yet. A working link is just checked.
+   */
+  retry(): void {
+    if (this.stopped) return;
+    this.failures = 0;
+    this.clearRetry();
+    if (this.link) {
+      if (this.state === 'connected') {
+        this.wake();
+        return;
+      }
+      const link = this.link;
+      this.detach();
+      void link.close().catch(() => {});
+    }
+    this.abortDial();
     this.dial();
   }
 
@@ -148,7 +201,7 @@ export class StationClient {
     this.sendWatch();
     if (foregroundChanged) {
       this.armRenewal();
-      if (!this.awaitingPong) this.schedulePing();
+      if (!this.awaitingPong && !this.resumeTimer) this.schedulePing();
     }
   }
 
@@ -205,25 +258,38 @@ export class StationClient {
   private dial(): void {
     if (this.stopped || this.link || this.dialing) return;
     const attempt = ++this.attempt;
+    const abort = new AbortController();
     this.dialing = attempt;
+    this.dialAbort = abort;
     this.setState('connecting');
-    void this.options.connect().then(
+    void this.options.connect(abort.signal).then(
       (link) => {
         if (this.stopped || attempt !== this.attempt) {
           void link.close().catch(() => {});
           return;
         }
         this.dialing = 0;
+        this.dialAbort = null;
         this.attach(link);
       },
       (error: unknown) => {
         if (this.stopped || attempt !== this.attempt) return;
         this.dialing = 0;
+        this.dialAbort = null;
         this.failures += 1;
         this.setState('offline', error instanceof Error ? error.message : 'Could not reach the laptop.');
         this.scheduleRetry();
       },
     );
+  }
+
+  /** Abandon the dial in flight: its late result is discarded and its socket closed. */
+  private abortDial(): void {
+    if (!this.dialing) return;
+    this.dialAbort?.abort();
+    this.dialAbort = null;
+    this.dialing = 0;
+    this.attempt += 1;
   }
 
   /** Delay before the next dial: immediate after a healthy link dropped, then exponential. */
@@ -251,17 +317,25 @@ export class StationClient {
   private attach(link: StationLink): void {
     this.link = link;
     this.proven = false;
+    this.inbound = 0;
+    this.inboundAtPing = 0;
+    this.snapshotExtended = false;
     this.linkCleanup = [
       link.on(STATION_TOPIC.STATION, (frame) => this.onStationFrame(link, frame)),
       link.on(STATION_TOPIC.SESSION, (frame) => this.onSessionFrame(link, frame)),
       link.on(EVENT_TYPE.CONTROL, (message) => {
-        if (link !== this.link || !isValidEnvelope(message)) return;
+        if (link !== this.link) return;
+        this.inbound += 1;
+        if (!isValidEnvelope(message)) return;
         this.markProven();
         this.events.control?.(message as EventEnvelope);
       }),
       link.onStatus((status) => {
         if (status === 'disconnected' && link === this.link) this.drop('The connection to the laptop dropped.');
       }),
+      ...(link.onInbound ? [link.onInbound(() => {
+        if (link === this.link) this.inbound += 1;
+      })] : []),
     ];
     // Station expects hello first; later sends queue behind it on the channel. A hello that cannot
     // be sent, or that gets no snapshot back, leaves a link that only looks alive: redial instead.
@@ -272,27 +346,52 @@ export class StationClient {
     })).catch(() => {
       if (link === this.link) this.drop('Could not greet the laptop.');
     });
-    this.snapshotTimer = setTimeout(() => {
-      this.snapshotTimer = null;
-      if (link === this.link) this.drop('The laptop did not answer.');
-    }, SNAPSHOT_TIMEOUT_MS);
+    this.armSnapshotTimer(link);
     this.schedulePing();
     this.armRenewal();
+  }
+
+  /**
+   * A link with no snapshot after SNAPSHOT_TIMEOUT_MS is dead, unless frames are arriving (the
+   * snapshot is queued behind them on a busy phone) or the timer itself ran late (the app was
+   * suspended): then it gets one more window.
+   */
+  private armSnapshotTimer(link: StationLink): void {
+    if (this.snapshotTimer) clearTimeout(this.snapshotTimer);
+    const due = Date.now() + SNAPSHOT_TIMEOUT_MS;
+    this.snapshotTimer = setTimeout(() => {
+      this.snapshotTimer = null;
+      if (link !== this.link) return;
+      const late = Date.now() - due > PONG_GRACE_MS;
+      if (!this.snapshotExtended && (this.inbound > 0 || late)) {
+        this.snapshotExtended = true;
+        this.armSnapshotTimer(link);
+        return;
+      }
+      this.drop('The laptop did not answer.');
+    }, SNAPSHOT_TIMEOUT_MS);
+  }
+
+  private clearLivenessTimers(): void {
+    if (this.pingTimer) clearTimeout(this.pingTimer);
+    if (this.pongTimer) clearTimeout(this.pongTimer);
+    this.pingTimer = null;
+    this.pongTimer = null;
+    this.awaitingPong = null;
   }
 
   private detach(): void {
     for (const cleanup of this.linkCleanup) cleanup();
     this.linkCleanup = [];
     this.link = null;
-    this.awaitingPong = null;
-    if (this.pingTimer) clearTimeout(this.pingTimer);
-    if (this.pongTimer) clearTimeout(this.pongTimer);
+    this.clearLivenessTimers();
+    this.outstandingPings.clear();
     if (this.renewTimer) clearInterval(this.renewTimer);
     if (this.snapshotTimer) clearTimeout(this.snapshotTimer);
+    if (this.resumeTimer) clearTimeout(this.resumeTimer);
     this.snapshotTimer = null;
-    this.pingTimer = null;
-    this.pongTimer = null;
     this.renewTimer = null;
+    this.resumeTimer = null;
   }
 
   /** Close a dead or failed link and reconnect. */
@@ -316,6 +415,7 @@ export class StationClient {
 
   private onStationFrame(link: StationLink, value: unknown): void {
     if (link !== this.link) return;
+    this.inbound += 1;
     const frame = parseStationFrame(value);
     if (!frame) return;
     this.markProven();
@@ -338,6 +438,7 @@ export class StationClient {
 
   private onSessionFrame(link: StationLink, value: unknown): void {
     if (link !== this.link) return;
+    this.inbound += 1;
     const parsed = parseSessionFrame(value);
     if (!parsed || !isValidEnvelope(parsed.message)) return;
     this.markProven();
@@ -361,29 +462,49 @@ export class StationClient {
     }, this.pingInterval());
   }
 
-  private ping(): void {
+  /**
+   * Ping and wait PONG_TIMEOUT_MS. Any frame in that window proves the link alive (the pong may
+   * be queued behind it). Silence gets one immediate re-ping and PONG_GRACE_MS more; still
+   * nothing, and the link is dropped.
+   */
+  private ping(grace = false): void {
     const link = this.link;
     if (!link) return;
     if (this.pingTimer) clearTimeout(this.pingTimer);
     this.pingTimer = null;
     const id = String(++this.pingSeq);
     this.awaitingPong = id;
+    this.outstandingPings.add(id);
+    this.inboundAtPing = this.inbound;
     void link.send(stationPing(id)).catch(() => {});
     if (this.pongTimer) clearTimeout(this.pongTimer);
     this.pongTimer = setTimeout(() => {
       this.pongTimer = null;
-      if (link === this.link) this.drop('The laptop stopped answering.');
-    }, STATION_TIMING.PONG_TIMEOUT_MS);
+      if (link !== this.link) return;
+      if (this.inbound > this.inboundAtPing) {
+        this.livenessProven();
+        return;
+      }
+      if (!grace) {
+        this.ping(true);
+        return;
+      }
+      this.drop('The laptop stopped answering.');
+    }, grace ? PONG_GRACE_MS : STATION_TIMING.PONG_TIMEOUT_MS);
   }
 
   private onPong(id: string): void {
-    if (id !== this.awaitingPong) return;
+    if (!this.outstandingPings.has(id)) return;
+    this.livenessProven();
+  }
+
+  private livenessProven(): void {
+    this.outstandingPings.clear();
     this.awaitingPong = null;
     if (this.pongTimer) clearTimeout(this.pongTimer);
     this.pongTimer = null;
-    this.schedulePing();
+    if (!this.resumeTimer) this.schedulePing();
   }
-
   private sendWatch(): void {
     if (!this.link) return;
     void this.link.send(stationWatch(this.watch)).catch(() => {});

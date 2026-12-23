@@ -30,6 +30,7 @@ let snapshot = defaultSnapshot;
 vi.mock('@/session/runtime/instance', () => ({
   sessionRuntime: {
     subscribe: () => () => {},
+    subscribeView: () => () => {},
     getSnapshot: () => snapshot,
   },
 }));

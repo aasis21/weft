@@ -44,6 +44,11 @@ export interface StationLink {
   on(topic: string, handler: (frame: unknown) => void): () => void;
   /** Socket drop / rejoin after connect; transports that cannot detect it never call back. */
   onStatus(handler: (status: 'connected' | 'disconnected') => void): () => void;
+  /**
+   * Every inbound frame as it reaches the socket, before it is decrypted and handled: a busy phone
+   * can have frames (even the pong) queued, and they still prove the link is alive.
+   */
+  onInbound?(handler: () => void): () => void;
   close(): Promise<void>;
 }
 
@@ -122,8 +127,9 @@ export async function pairStation(
  */
 export async function connectStation(
   material: StationPairingMaterial,
-  opts: { transport?: Transport } = {},
+  opts: { transport?: Transport; signal?: AbortSignal } = {},
 ): Promise<StationLink> {
+  if (opts.signal?.aborted) throw new Error('Connection attempt cancelled.');
   const privateKey = await crypto.subtle.importKey(
     'jwk',
     material.privateKeyJwk,
@@ -132,9 +138,16 @@ export async function connectStation(
     ['deriveBits'],
   );
   const transport = opts.transport ?? createTransportFromDescriptor(material.transport, material.channelId);
+  let onAbort: (() => void) | undefined;
   try {
+    const aborted = new Promise<never>((_, reject) => {
+      onAbort = () => reject(new Error('Connection attempt cancelled.'));
+      if (opts.signal?.aborted) onAbort();
+      else opts.signal?.addEventListener('abort', onAbort, { once: true });
+    });
+    aborted.catch(() => {});
     return await withTimeout(
-      (async () => {
+      Promise.race([(async () => {
         const { key, protocolVersion } = await sayHello({
           transport,
           keyPair: { privateKey, publicKeyB64: material.publicKeyB64 },
@@ -146,14 +159,34 @@ export async function connectStation(
           pairVersion: material.pairVersion ?? 1,
         });
         return openLink(material.channelId, key, transport, protocolVersion);
-      })(),
+      })(), aborted]),
       CONNECT_TIMEOUT_MS,
       'Couldn’t reach the laptop. Weft keeps trying.',
     );
   } catch (err) {
     void transport.close().catch(() => {});
     throw err;
+  } finally {
+    if (onAbort) opts.signal?.removeEventListener('abort', onAbort);
   }
+}
+
+/** Counts every inbound transport delivery for {@link StationLink.onInbound}, before decryption. */
+function observeInbound(transport: Transport): { transport: Transport; onInbound(handler: () => void): () => void } {
+  const handlers = new Set<() => void>();
+  return {
+    transport: {
+      ...transport,
+      subscribe: (event, handler) => transport.subscribe(event, (payload) => {
+        for (const notify of handlers) notify();
+        return handler(payload);
+      }),
+    },
+    onInbound(handler) {
+      handlers.add(handler);
+      return () => handlers.delete(handler);
+    },
+  };
 }
 
 async function openLink(
@@ -162,8 +195,9 @@ async function openLink(
   transport: Transport,
   protocolVersion?: 1 | 2,
 ): Promise<StationLink> {
+  const observed = observeInbound(transport);
   const channel = new SecureChannel({
-    transport,
+    transport: observed.transport,
     key,
     identity: { channelId, senderId: getStableDeviceId(), senderName: getSenderName() },
     ...(protocolVersion ? { protocolVersion } : {}),
@@ -178,6 +212,7 @@ async function openLink(
       ),
     on: (topic, handler) => channel.onEvent(topic, handler as never),
     onStatus: (handler) => channel.onStatus(handler as (status: string) => void),
+    onInbound: (handler) => observed.onInbound(handler),
     close: () => channel.close(),
   };
 }

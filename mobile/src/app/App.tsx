@@ -45,7 +45,7 @@ function loadingScreen(label: string): JSX.Element {
 }
 
 export default function App(): JSX.Element {
-  const snapshot = useSyncExternalStore(sessionRuntime.subscribe, sessionRuntime.getSnapshot);
+  const snapshot = useSyncExternalStore(sessionRuntime.subscribeView, sessionRuntime.getSnapshot);
   const requestWorkspace = useCallback((command: WorkspaceCommand, signal?: AbortSignal) => {
     if (!snapshot.activeId) return Promise.reject(new Error('Select a session first.'));
     return sessionRuntime.requestWorkspace(snapshot.activeId, command, signal);

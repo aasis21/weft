@@ -12,6 +12,7 @@ let mockSnapshot: typeof mockEmptySnapshot = mockEmptySnapshot;
 vi.mock('@/session/runtime/instance', () => ({
   sessionRuntime: {
     subscribe: () => () => {},
+    subscribeView: () => () => {},
     getSnapshot: () => mockSnapshot,
   },
 }));

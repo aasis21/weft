@@ -57,6 +57,8 @@ export class FakeStationLink implements StationLink {
   /** Every non-session frame the phone sent (station frames and device CONTROL). */
   readonly sent: SentFrame[] = [];
   closed = false;
+  /** Set to observe raw inbound frames like the real link does (before decryption). */
+  onInbound?: (handler: () => void) => () => void;
   /** Answer heartbeats like a healthy Station; turn off to test a silent laptop. */
   autoPong = true;
   private readonly handlers = new Map<string, Set<FrameHandler>>();

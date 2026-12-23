@@ -5,6 +5,13 @@ with the Weft extension and mobile app.
 
 ## Unreleased
 
+## 0.3.9
+
+- Fixed: the phone dropped and redialled a working laptop every 10–40 s while it was busy (a streaming reply, a reconnect, a long chat), so the bar flipped to "Laptop offline", the app felt slow and prompts waited. Station answered every heartbeat within milliseconds, but the phone's 10 s heartbeat timer could fire while the reply was still queued behind other frames. Any frame from the laptop now counts as proof the link is alive, a missed heartbeat first gets one re-ping and 5 s more, and returning to the foreground handles queued frames before checking the link. A dead connection is still noticed within about 35 s.
+- Changed: the laptop's state reads the same in the session header, the drawer and device rows and the bar above the composer: Online, "Reconnecting…" for up to 30 s after a drop, then "Offline" with the reason (the phone has no internet, the laptop is not reachable · last seen …, or Station's own status) and Retry. Retry now always redials at once and shows "Connecting…"; before, a tap during a connection attempt did nothing visible.
+- Changed: after a reconnect only the chat on screen asks the laptop for its state and missed messages, once each; other sessions update from their summaries and catch up when opened. The phone also redraws once per burst of messages instead of once per message, and leaves untouched sessions alone.
+- Changed: Station's `station.event_loop_lag` and `station.event_loop_stalled` log lines now include the CPU and garbage-collection time Station used in that interval and its heap (`cpuMs`, `gcMs`, `heapMb`), and phone frame handlers and session pipe input are named when they block, so a delay caused by an overloaded laptop can be told from one in Station itself. The relay no longer judges the phone's connection on a heartbeat round that Station's own delay made late.
+
 ## 0.3.8
 
 - Changed: on the phone's Start session screen, running sessions are listed first, saved ones say "Resume on laptop" (tapping one starts Copilot on the laptop) instead of the old "open on this phone", and the message box says it starts a new session in the chosen folder.

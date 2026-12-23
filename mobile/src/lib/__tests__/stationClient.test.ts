@@ -3,16 +3,17 @@ import {
   STATION_FRAME,
   STATION_TIMING,
   sessionFrame,
+  stationPong,
   stationSnapshot,
 } from '@aasis21/weft-shared';
-import { StationClient, RECONNECT_MAX_BACKGROUND_MS, SNAPSHOT_TIMEOUT_MS } from '@/lib/stationClient';
+import { PONG_GRACE_MS, StationClient, RECONNECT_MAX_BACKGROUND_MS, SNAPSHOT_TIMEOUT_MS } from '@/lib/stationClient';
 import { FakeStationLink } from '@/test/helpers/fakeStation';
 import * as B from '@/test/helpers/builders';
 
 function setup(opts: { failures?: number; foreground?: boolean } = {}) {
   const links: FakeStationLink[] = [];
   let failures = opts.failures ?? 0;
-  const connect = vi.fn(async () => {
+  const connect = vi.fn(async (_signal?: AbortSignal) => {
     if (failures > 0) {
       failures -= 1;
       throw new Error('unreachable');
@@ -129,6 +130,10 @@ describe('StationClient', () => {
 
     first.autoPong = false;
     await vi.advanceTimersByTimeAsync(STATION_TIMING.PING_FOREGROUND_MS + STATION_TIMING.PONG_TIMEOUT_MS);
+    // A silent link first gets one immediate re-ping and a short grace.
+    expect(first.closed).toBe(false);
+    expect(first.stationFrames(STATION_FRAME.PING)).toHaveLength(4);
+    await vi.advanceTimersByTimeAsync(PONG_GRACE_MS);
 
     expect(first.closed).toBe(true);
     expect(events.connection).toHaveBeenCalledWith('offline', 'The laptop stopped answering.');
@@ -242,12 +247,145 @@ describe('StationClient', () => {
     expect(connect).toHaveBeenCalledTimes(2);
   });
 
-  it('checks a live link with an immediate ping when woken', async () => {
+  it('checks a live link with a ping one macrotask after being woken, so queued frames are handled first', async () => {
     const { client, link } = setup();
     client.start();
     await settle();
 
     client.wake();
+    expect(link().stationFrames(STATION_FRAME.PING)).toHaveLength(0);
+    await settle();
     expect(link().stationFrames(STATION_FRAME.PING)).toHaveLength(1);
+  });
+
+  it('keeps a link whose pong is queued behind other frames when the pong timer fires first', async () => {
+    const { client, connect, events } = setup();
+    let inbound: (() => void) | undefined;
+    const busy = new FakeStationLink('laptop');
+    busy.onInbound = (handler) => {
+      inbound = handler;
+      return () => { inbound = undefined; };
+    };
+    busy.autoPong = false;
+    connect.mockResolvedValueOnce(busy);
+    client.start();
+    await settle();
+    busy.emitStation(snapshot());
+
+    await vi.advanceTimersByTimeAsync(STATION_TIMING.PING_FOREGROUND_MS);
+    const ping = busy.stationFrames(STATION_FRAME.PING).at(-1)!;
+    // The pong reached the socket but is still waiting to be decrypted when the throttled timer runs.
+    inbound!();
+    await vi.advanceTimersByTimeAsync(STATION_TIMING.PONG_TIMEOUT_MS + PONG_GRACE_MS);
+    expect(busy.closed).toBe(false);
+    expect(client.connected).toBe(true);
+    busy.emitStation(stationPong(String(ping.id)));
+    expect(events.connection).not.toHaveBeenCalledWith('offline', expect.anything());
+    expect(connect).toHaveBeenCalledTimes(1);
+  });
+
+  it('counts any inbound frame as liveness, and a late pong for the first ping still answers the re-ping', async () => {
+    const { client, link } = setup();
+    client.start();
+    await settle();
+    const first = link();
+    first.emitStation(snapshot());
+    first.autoPong = false;
+
+    await vi.advanceTimersByTimeAsync(STATION_TIMING.PING_FOREGROUND_MS);
+    first.emitSession('s1', B.assistantMessage('still streaming', 'm1'));
+    await vi.advanceTimersByTimeAsync(STATION_TIMING.PONG_TIMEOUT_MS);
+    expect(first.closed).toBe(false);
+    expect(first.stationFrames(STATION_FRAME.PING)).toHaveLength(1);
+
+    // Next round: silence, so one re-ping; the first ping's pong then arrives during the grace.
+    await vi.advanceTimersByTimeAsync(STATION_TIMING.PING_FOREGROUND_MS + STATION_TIMING.PONG_TIMEOUT_MS);
+    const pings = first.stationFrames(STATION_FRAME.PING);
+    expect(pings).toHaveLength(3);
+    first.emitStation(stationPong(String(pings[1]!.id)));
+    await vi.advanceTimersByTimeAsync(PONG_GRACE_MS);
+    expect(first.closed).toBe(false);
+  });
+
+  it('notices a dead socket within about 30 s of its last frame in the foreground', async () => {
+    const { client, events, link } = setup();
+    client.start();
+    await settle();
+    const first = link();
+    first.emitStation(snapshot());
+    first.autoPong = false;
+    await vi.advanceTimersByTimeAsync(STATION_TIMING.PING_FOREGROUND_MS + STATION_TIMING.PONG_TIMEOUT_MS + PONG_GRACE_MS);
+    expect(first.closed).toBe(true);
+    expect(events.connection).toHaveBeenCalledWith('offline', 'The laptop stopped answering.');
+    expect(STATION_TIMING.PING_FOREGROUND_MS + STATION_TIMING.PONG_TIMEOUT_MS + PONG_GRACE_MS).toBeLessThanOrEqual(35_000);
+  });
+
+  it('gives a link one more snapshot window when frames are arriving, then drops it', async () => {
+    const { client, link } = setup();
+    client.start();
+    await settle();
+    const slow = link();
+    slow.emit(B.sessionList([]));
+    await vi.advanceTimersByTimeAsync(SNAPSHOT_TIMEOUT_MS);
+    expect(slow.closed).toBe(false);
+    await vi.advanceTimersByTimeAsync(SNAPSHOT_TIMEOUT_MS);
+    expect(slow.closed).toBe(true);
+  });
+
+  it('resets liveness timers on wake so a resumed app does not drop a link whose pong is queued', async () => {
+    const { client, link } = setup();
+    client.start();
+    await settle();
+    const first = link();
+    first.emitStation(snapshot());
+    first.autoPong = false;
+    await vi.advanceTimersByTimeAsync(STATION_TIMING.PING_FOREGROUND_MS + STATION_TIMING.PONG_TIMEOUT_MS - 100);
+    client.wake();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(first.closed).toBe(false);
+    first.emitStation(stationPong(String(first.stationFrames(STATION_FRAME.PING).at(-1)!.id)));
+    await vi.advanceTimersByTimeAsync(STATION_TIMING.PONG_TIMEOUT_MS + PONG_GRACE_MS);
+    expect(first.closed).toBe(false);
+  });
+
+  it('retries at once: aborts the dial in flight, resets backoff and shows connecting', async () => {
+    const { client, connect, link } = setup({ failures: 2 });
+    client.start();
+    await settle();
+    await vi.advanceTimersByTimeAsync(client.retryDelay(1));
+    expect(connect).toHaveBeenCalledTimes(2);
+    let release: ((value: FakeStationLink) => void) | undefined;
+    const signals: AbortSignal[] = [];
+    connect.mockImplementationOnce((signal?: AbortSignal) => {
+      signals.push(signal!);
+      return new Promise<FakeStationLink>((resolve) => { release = resolve; });
+    });
+    await vi.advanceTimersByTimeAsync(client.retryDelay(2));
+    expect(connect).toHaveBeenCalledTimes(3);
+    expect(client.connection).toBe('connecting');
+
+    client.retry();
+    await settle();
+    expect(signals[0]!.aborted).toBe(true);
+    expect(connect).toHaveBeenCalledTimes(4);
+    expect(client.connection).toBe('connecting');
+
+    const stale = new FakeStationLink('laptop');
+    release!(stale);
+    await settle();
+    expect(stale.closed).toBe(true);
+    link().emitStation(snapshot());
+    expect(client.connected).toBe(true);
+  });
+
+  it('retry abandons a link that has not delivered its snapshot', async () => {
+    const { client, connect, link } = setup();
+    client.start();
+    await settle();
+    const silent = link();
+    client.retry();
+    await settle();
+    expect(silent.closed).toBe(true);
+    expect(connect).toHaveBeenCalledTimes(2);
   });
 });

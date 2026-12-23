@@ -13,6 +13,7 @@ vi.mock('@/session/runtime/instance', () => ({
   sessionRuntime: {
     setChatVisible: vi.fn(),
     subscribe: () => () => {},
+    subscribeView: () => () => {},
     getSnapshot: () => runtime.snapshot,
     init: () => Promise.resolve(),
     pairLaptop: runtime.pairLaptop,

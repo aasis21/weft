@@ -2,8 +2,8 @@ import type { JSX } from 'react';
 import { STATION_STATUS } from '@aasis21/weft-shared';
 import type { DeviceState } from '@/session/model';
 import type { SessionView } from '@/session/view';
-import { SESSION_CLOSED_MESSAGE, stationStatusMessage } from '@/session/stationCopy';
-import { formatLastSeen } from '@/ui/screens/deviceDisplay';
+import { SESSION_CLOSED_MESSAGE } from '@/session/stationCopy';
+import { laptopPresence } from '@/ui/screens/deviceDisplay';
 import '@/ui/status/stationStatus.css';
 
 export type StationNoticeAction = 'resume' | 'reconnect' | 'scan';
@@ -24,18 +24,18 @@ export function stationNotice(session: SessionView, device: DeviceState | undefi
   if (session.launch?.state === 'launching') return { text: 'Reopening the session on your laptop…', tone: 'busy' };
   if (!device) return null;
   if (!device.connected) {
-    const statusText = stationStatusMessage(device.stationStatus);
-    if (statusText) {
+    const presence = laptopPresence(device, now, session.status === 'connecting');
+    if (presence.stationReported) {
       return {
-        text: statusText,
+        text: presence.reason!,
         tone: device.stationStatus === STATION_STATUS.TUNNEL_REPAIRING ? 'busy' : 'warn',
         ...(device.stationStatus === STATION_STATUS.NEEDS_NEW_QR ? { action: { id: 'scan' as const, label: 'Scan QR' } } : {}),
       };
     }
-    if (session.status === 'connecting') return { text: 'Connecting to your laptop…', tone: 'busy' };
-    const seen = formatLastSeen(device.lastSeenAt, now);
+    if (presence.state === 'reconnecting') return { text: 'Reconnecting to your laptop…', tone: 'busy' };
+    if (presence.state === 'connecting') return { text: 'Connecting to your laptop…', tone: 'busy' };
     return {
-      text: seen ? `Laptop offline · last seen ${seen}` : 'Laptop offline',
+      text: `Offline · ${presence.reason}`,
       tone: 'warn',
       action: { id: 'reconnect', label: 'Retry' },
     };

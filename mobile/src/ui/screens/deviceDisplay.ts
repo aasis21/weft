@@ -1,13 +1,45 @@
-import type { DeviceState } from '@/session/model';
+import type { DeviceReachability, DeviceState } from '@/session/model';
+import { stationStatusMessage } from '@/session/stationCopy';
 
 export function deviceLabel(device: DeviceState): string {
   return device.name || `Device ${device.channelId.slice(0, 8)}`;
 }
 
+export interface LaptopPresence {
+  state: DeviceReachability;
+  /** Short label for device rows and headers: Online, Reconnecting…, Connecting…, Offline. */
+  label: string;
+  tone: 'online' | 'offline' | 'loading';
+  /** Why the laptop is offline, in plain words. */
+  reason?: string;
+  /** Station itself reported why it is not online (it outranks the phone's own view). */
+  stationReported?: boolean;
+}
+
+/**
+ * The single source of truth for how a laptop's reachability is shown: the session header, the
+ * drawer and device rows, and the bar above the composer all derive from this. The runtime's
+ * `reachability` carries the hysteresis (a dropped link reads "Reconnecting…" before "Offline").
+ */
+export function laptopPresence(device: DeviceState, now: number = Date.now(), sessionConnecting = false): LaptopPresence {
+  if (device.connected) return { state: 'online', label: 'Online', tone: 'online' };
+  const stationText = stationStatusMessage(device.stationStatus);
+  if (stationText) return { state: 'offline', label: 'Offline', tone: 'offline', reason: stationText, stationReported: true };
+  const reachability = device.reachability && device.reachability !== 'online'
+    ? device.reachability
+    : device.connecting || sessionConnecting ? 'connecting' : 'offline';
+  if (reachability === 'reconnecting') return { state: 'reconnecting', label: 'Reconnecting…', tone: 'loading' };
+  if (reachability === 'connecting') return { state: 'connecting', label: 'Connecting…', tone: 'loading' };
+  const seen = formatLastSeen(device.lastSeenAt, now);
+  const reason = device.phoneOffline
+    ? 'Phone has no internet'
+    : seen ? `Laptop not reachable · last seen ${seen}` : 'Laptop not reachable';
+  return { state: 'offline', label: 'Offline', tone: 'offline', reason };
+}
+
 export function deviceStatus(device: DeviceState): { label: string; tone: 'online' | 'offline' | 'loading' } {
-  if (device.connected) return { label: 'Online', tone: 'online' };
-  if (device.connecting) return { label: 'Connecting…', tone: 'loading' };
-  return { label: 'Offline', tone: 'offline' };
+  const { label, tone } = laptopPresence(device);
+  return { label, tone };
 }
 
 /** The laptop's allowed folders, as a short count for device rows. */

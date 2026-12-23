@@ -5,6 +5,7 @@ import { sessionRuntime } from '@/session/runtime/instance';
 import type { SessionStatus } from '@/session/model';
 import { debugModeMirror, isDebugModeEnabled } from '@/lib/debugSettings';
 import { deriveStatus, type ComposerActivity } from './sessionStatus';
+import { laptopPresence } from '@/ui/screens/deviceDisplay';
 import { FolderGlyph, ChangesGlyph } from '@/ui/workspace/fileGlyphs';
 import { ChatSwitcher, noteChatVisit, useTitleGestures } from './chatSwitcher';
 
@@ -142,7 +143,7 @@ export function StatusBar({
   const [renameDraft, setRenameDraft] = useState(title);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
-  const snapshot = useSyncExternalStore(sessionRuntime.subscribe, sessionRuntime.getSnapshot);
+  const snapshot = useSyncExternalStore(sessionRuntime.subscribeView, sessionRuntime.getSnapshot);
   const unreadCount = snapshot.sessions.filter((session) => session.unread && session.meta.key !== snapshot.activeId).length;
   // Another session is waiting for an approval or a form answer. Only this specific, actionable
   // state gets a mark on the menu button (an unread rollup badge was removed as ambiguous, #161).
@@ -152,10 +153,11 @@ export function StatusBar({
     ? `Open sessions, ${othersAwaitingDecision} waiting for your decision`
     : unreadCount > 0 ? `Open sessions, ${unreadCount} unread` : 'Open sessions';
   const activeSession = snapshot.sessions.find((session) => session.meta.key === snapshot.activeId);
+  const laptop = snapshot.devices.find((device) => device.channelId === activeSession?.meta.deviceChannelId);
   // Single source of truth for the pill: the same derivation the drawer rows use.
   const derived = deriveStatus(
     { status, archived: activeSession?.archived ?? false },
-    { busy, ...(activity ? { activity } : {}) },
+    { busy, ...(activity ? { activity } : {}), ...(laptop ? { laptop: laptopPresence(laptop).state } : {}) },
   );
   const lineClass = derived.tone;
   const statusIdRef = useRef<HTMLDivElement | null>(null);

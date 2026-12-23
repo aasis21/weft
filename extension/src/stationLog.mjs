@@ -33,7 +33,7 @@ let failureReported = false;
 const DETAIL_KEYS = new Set(["pid", "sessionId", "channel", "role", "version", "stage", "phase",
   "code", "terminal", "operation", "elapsedMs", "durationMs", "count", "n", "attempt", "attempts",
   "delayMs", "kind", "ok", "state", "subtype", "reason", "error", "generation", "bytes",
-  "name", "ms", "sync", "lastOperation", "lastOperationMs", "startupMs"]);
+  "name", "ms", "sync", "lastOperation", "lastOperationMs", "startupMs", "cpuMs", "gcMs", "heapMb"]);
 const NAME_KEYS = new Set(["error", "reason", "subtype", "sessionId", "channel", "name", "lastOperation"]);
 // Lines queued while a write is stalled; beyond this, new lines are counted and dropped.
 const MAX_QUEUED_LINES = 2_000;
@@ -221,7 +221,7 @@ export function flushStationLogSync() {
 
 export function readStationDiagnostics({ baseDir, limit = 100 } = {}) {
   const allowed = new Set(["pid", "role", "version", "stage", "phase", "code", "terminal", "operation", "elapsedMs", "durationMs", "count", "attempt", "attempts", "delayMs", "kind", "ok", "state", "reason",
-    "name", "ms", "sync", "lastOperation", "lastOperationMs", "startupMs"]);
+    "name", "ms", "sync", "lastOperation", "lastOperationMs", "startupMs", "cpuMs", "gcMs", "heapMb"]);
   let lines;
   try { lines = readFileSync(stationLogPath({ baseDir }), "utf8").split(/\r?\n/); }
   catch (error) { if (error.code === "ENOENT") return []; throw new Error("Local diagnostic log could not be read."); }

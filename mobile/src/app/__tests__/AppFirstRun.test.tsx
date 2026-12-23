@@ -10,6 +10,7 @@ vi.mock('@/session/runtime/instance', () => {
       sessionRuntime: {
       setChatVisible: vi.fn(),
       subscribe: () => () => {},
+      subscribeView: () => () => {},
       getSnapshot: () => snapshot,
       init: () => Promise.resolve(),
     },
