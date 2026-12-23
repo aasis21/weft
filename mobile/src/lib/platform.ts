@@ -12,7 +12,8 @@
 import { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 
-function isNativePlatform(): boolean {
+/** True inside the Capacitor app (Android), false in a browser or PWA. */
+export function isNativePlatform(): boolean {
   try {
     return Capacitor.isNativePlatform();
   } catch {

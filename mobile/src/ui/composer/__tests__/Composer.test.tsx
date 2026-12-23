@@ -41,6 +41,23 @@ vi.mock('@/lib/imageAttachments', async (importOriginal) => {
   };
 });
 
+const nativeState = vi.hoisted(() => ({
+  native: false,
+  getPhoto: vi.fn(),
+  pickImages: vi.fn(),
+}));
+
+vi.mock('@/lib/platform', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/platform')>();
+  return { ...actual, isNativePlatform: () => nativeState.native };
+});
+
+vi.mock('@capacitor/camera', () => ({
+  Camera: { getPhoto: nativeState.getPhoto, pickImages: nativeState.pickImages },
+  CameraResultType: { Uri: 'uri', Base64: 'base64', DataUrl: 'dataUrl' },
+  CameraSource: { Prompt: 'PROMPT', Camera: 'CAMERA', Photos: 'PHOTOS' },
+}));
+
 vi.mock('@/ui/hooks/useSpeechInput', () => ({
   useSpeechInput: () => speechState,
 }));
@@ -76,6 +93,7 @@ describe('Composer', () => {
     vi.clearAllMocks();
     localStorage.clear();
     fileToAttachment.mockResolvedValue(mockAttachment);
+    nativeState.native = false;
     speechState.supported = false;
     speechState.listening = false;
     speechState.error = null;
@@ -702,6 +720,97 @@ describe('Composer', () => {
     await user.click(screen.getByRole('menuitem', { name: /Choose from Library/ }));
     expect(input.hasAttribute('capture')).toBe(false);
     expect(input.multiple).toBe(true);
+  });
+
+  it('lets the keyboard suggest, autocorrect and capitalise in the message box', () => {
+    renderComposer();
+    const textbox = screen.getByRole('textbox', { name: 'Message your Copilot session' });
+
+    expect(textbox.getAttribute('spellcheck')).not.toBe('false');
+    expect(textbox).toHaveAttribute('autocorrect', 'on');
+    expect(textbox).toHaveAttribute('autocapitalize', 'sentences');
+  });
+
+  describe('native picker (Android app)', () => {
+    const fetchMock = vi.fn(async () => new Response(new Blob(['jpeg'], { type: 'image/jpeg' })));
+
+    beforeEach(() => {
+      nativeState.native = true;
+      fetchMock.mockClear();
+      vi.stubGlobal('fetch', fetchMock);
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    async function choose(item: RegExp): Promise<void> {
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: 'Attach image' }));
+      await user.click(screen.getByRole('menuitem', { name: item }));
+    }
+
+    it('picks several library images through the system picker, limited to the free slots', async () => {
+      localStorage.setItem('weft.draft-attachments.v1.session-a', JSON.stringify([mockAttachment, mockAttachment]));
+      nativeState.pickImages.mockResolvedValue({
+        photos: [
+          { webPath: 'https://localhost/_capacitor_file_/cache/one.jpg', path: 'file:///cache/one.jpg', format: 'jpeg' },
+          { webPath: 'https://localhost/_capacitor_file_/cache/two%20b.jpg', format: 'jpeg' },
+        ],
+      });
+      const { container } = renderComposer();
+      const input = container.querySelector<HTMLInputElement>('input[type="file"].composer-file-input')!;
+      const click = vi.spyOn(input, 'click');
+
+      await choose(/Choose from Library/);
+
+      expect(nativeState.pickImages).toHaveBeenCalledWith({ quality: 70, width: 1024, limit: 4 });
+      await waitFor(() => expect(fileToAttachment).toHaveBeenCalledTimes(2));
+      expect(fileToAttachment).toHaveBeenCalledWith(expect.objectContaining({ name: 'one.jpg', type: 'image/jpeg' }));
+      expect(fileToAttachment).toHaveBeenCalledWith(expect.objectContaining({ name: 'two b.jpg' }));
+      await waitFor(() => expect(screen.getAllByRole('img', { name: 'picked.jpg' })).toHaveLength(4));
+      expect(click).not.toHaveBeenCalled();
+    });
+
+    it('takes a photo with the native camera app', async () => {
+      nativeState.getPhoto.mockResolvedValue({
+        webPath: 'https://localhost/_capacitor_file_/cache/JPEG_1.jpg',
+        format: 'jpeg',
+        saved: false,
+      });
+      renderComposer();
+
+      await choose(/Take Photo/);
+
+      expect(nativeState.getPhoto).toHaveBeenCalledWith({
+        quality: 70,
+        width: 1024,
+        source: 'CAMERA',
+        resultType: 'uri',
+        correctOrientation: true,
+      });
+      expect(await screen.findByRole('img', { name: 'picked.jpg' })).toBeInTheDocument();
+      expect(fileToAttachment).toHaveBeenCalledWith(expect.objectContaining({ name: 'JPEG_1.jpg' }));
+    });
+
+    it('stays silent when the user cancels, and explains a denied camera permission', async () => {
+      nativeState.pickImages.mockRejectedValue(new Error('User cancelled photos app'));
+      renderComposer();
+
+      await choose(/Choose from Library/);
+      await waitFor(() => expect(nativeState.pickImages).toHaveBeenCalled());
+      await act(async () => {});
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+      nativeState.getPhoto.mockRejectedValue(new Error('User denied access to camera'));
+      await choose(/Take Photo/);
+      expect(await screen.findByRole('status')).toHaveTextContent('Allow camera access for Weft in Android settings.');
+
+      nativeState.getPhoto.mockRejectedValue(new Error('Unable to process image'));
+      await choose(/Take Photo/);
+      expect(await screen.findByText("Couldn't attach image.")).toBeInTheDocument();
+      expect(fileToAttachment).not.toHaveBeenCalled();
+    });
   });
 
   it('does not attach an image picked in a previous session after switching sessions', async () => {

@@ -1,4 +1,5 @@
 import type { PromptAttachment } from '@aasis21/weft-shared';
+import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
 
 /**
  * Turn a user-picked image File into a relay-ready {@link PromptAttachment}: downscaled,
@@ -98,6 +99,54 @@ export async function fileToAttachment(file: File, opts: DownscaleOptions = {}):
   const comma = dataUrl.indexOf(',');
   const data = comma >= 0 ? dataUrl.slice(comma + 1) : dataUrl;
   return { data, mimeType: 'image/jpeg', name: sanitizeName(file.name) };
+}
+
+export type NativeImageSource = 'library' | 'camera';
+
+/** Native pre-downscale; {@link fileToAttachment} still enforces the JPEG size budget. */
+const NATIVE_CAPTURE = { quality: 70, width: DEFAULTS.maxDim } as const;
+
+function nativeFileName(path: string | undefined, index: number): string {
+  const segment = (path ?? '').split(/[?#]/)[0]!.split('/').pop() ?? '';
+  try {
+    return decodeURIComponent(segment) || `photo-${index + 1}.jpg`;
+  } catch {
+    return segment || `photo-${index + 1}.jpg`;
+  }
+}
+
+async function nativePhotoToFile(photo: { webPath?: string; path?: string; format: string }, index: number): Promise<File> {
+  if (!photo.webPath) throw new Error('Photo has no web path.');
+  const blob = await (await fetch(photo.webPath)).blob();
+  const type = blob.type.startsWith('image/') ? blob.type : `image/${photo.format || 'jpeg'}`;
+  return new File([blob], nativeFileName(photo.path ?? photo.webPath, index), { type });
+}
+
+/**
+ * Android app only: open the system Photo Picker (library, multi-select up to `limit`) or the
+ * native camera app, and return the downscaled images as Files for {@link fileToAttachment}.
+ * Rejects with the plugin's error on cancel or denial; see {@link nativePickFailure}.
+ */
+export async function pickNativeImageFiles(source: NativeImageSource, limit: number): Promise<File[]> {
+  if (source === 'camera') {
+    const photo = await Camera.getPhoto({
+      ...NATIVE_CAPTURE,
+      source: CameraSource.Camera,
+      resultType: CameraResultType.Uri,
+      correctOrientation: true,
+    });
+    return [await nativePhotoToFile(photo, 0)];
+  }
+  const { photos } = await Camera.pickImages({ ...NATIVE_CAPTURE, limit });
+  return await Promise.all(photos.map((photo, index) => nativePhotoToFile(photo, index)));
+}
+
+/** Classify a native picker rejection: the user backed out, refused permission, or it broke. */
+export function nativePickFailure(error: unknown): 'cancelled' | 'denied' | 'failed' {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  if (/cancel/i.test(message)) return 'cancelled';
+  if (/denied/i.test(message)) return 'denied';
+  return 'failed';
 }
 
 /** Build an `<img src>`-ready data URL from a relay attachment. */

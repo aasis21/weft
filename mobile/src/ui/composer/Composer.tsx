@@ -17,8 +17,8 @@ import { useSpeechInput } from '@/ui/hooks/useSpeechInput';
 import { VoxDock } from '@/ui/voice/VoxDock';
 import type { VoiceState } from '@/ui/voice/useVoxEngine';
 import type { AssistantItem } from '@/lib/timeline';
-import { ACCEPTED_IMAGE_TYPES, attachmentSrc, fileToAttachment } from '@/lib/imageAttachments';
-import { isDesktopInput } from '@/lib/platform';
+import { ACCEPTED_IMAGE_TYPES, attachmentSrc, fileToAttachment, nativePickFailure, pickNativeImageFiles } from '@/lib/imageAttachments';
+import { isDesktopInput, isNativePlatform } from '@/lib/platform';
 import { swipeDownToHideKeyboard } from '@/ui/gestures/touchGestures';
 import {
   getCommandArgumentStage,
@@ -581,10 +581,15 @@ export function Composer({
 
   /** One hidden input, retargeted per use. Two inputs were flaky on Android Chrome: the
    *  `capture` one silently swallowed the programmatic click, so "Take photo" did nothing.
-   *  Retargeting a single, already-focusable input makes both entries take the same path. */
+   *  Retargeting a single, already-focusable input makes both entries take the same path.
+   *  The Android app skips the input and uses the system Photo Picker and camera app instead. */
   const openPicker = (source: 'library' | 'camera'): void => {
     setAttachError(null);
     setAttachMenuOpen(false);
+    if (isNativePlatform()) {
+      void openNativePicker(source);
+      return;
+    }
     const input = fileInputRef.current;
     if (!input) return;
     input.value = ''; // re-picking the same file must still fire `change`
@@ -614,7 +619,33 @@ export function Composer({
 
   const openCameraPicker = (): void => openPicker('camera');
 
-  /** Shared by the file picker, camera picker, and Ctrl+V paste — all just hand us a `File[]`. */
+  const openNativePicker = async (source: 'library' | 'camera'): Promise<void> => {
+    const pickedSessionId = sessionId;
+    const generation = attachmentGenerationRef.current;
+    const stale = (): boolean =>
+      generation !== attachmentGenerationRef.current || sessionIdRef.current !== pickedSessionId;
+    let files: File[];
+    try {
+      files = await pickNativeImageFiles(source, MAX_ATTACHMENTS - attachments.length);
+    } catch (error) {
+      if (stale()) return;
+      const failure = nativePickFailure(error);
+      if (failure === 'denied') {
+        setAttachError(
+          source === 'camera'
+            ? 'Allow camera access for Weft in Android settings.'
+            : 'Allow photo access for Weft in Android settings.',
+        );
+      } else if (failure === 'failed') {
+        setAttachError("Couldn't attach image.");
+      }
+      return;
+    }
+    if (stale()) return;
+    await attachFiles(files);
+  };
+
+  /** Shared by the file picker, camera picker, native picker and Ctrl+V paste — all hand us a `File[]`. */
   const attachFiles = async (files: File[]): Promise<void> => {
     if (!files.length) return;
     const pickedSessionId = sessionId;
@@ -1233,7 +1264,8 @@ export function Composer({
             aria-label="Message your Copilot session"
             disabled={disabled}
             value={text}
-            spellCheck={false}
+            autoCorrect="on"
+            autoCapitalize="sentences"
             onKeyDown={onKeyDown}
             onChange={(event) => onTextChange(event.target.value)}
             onPaste={onPaste}

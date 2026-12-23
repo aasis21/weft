@@ -5,6 +5,10 @@ with the Weft extension and mobile app.
 
 ## Unreleased
 
+## 0.3.10
+
+- Changed: in the Android app, "Choose from Library" opens Android's own photo picker (pick several at once) and "Take Photo" opens the phone's camera app, instead of the generic file chooser. If camera access was refused, the composer says how to allow it in Android settings; cancelling attaches nothing and shows no error. The message box now gets the keyboard's suggestions, autocorrect and capitalisation. The web app keeps its current picker.
+
 ## 0.3.9
 
 - Fixed: the phone dropped and redialled a working laptop every 10–40 s while it was busy (a streaming reply, a reconnect, a long chat), so the bar flipped to "Laptop offline", the app felt slow and prompts waited. Station answered every heartbeat within milliseconds, but the phone's 10 s heartbeat timer could fire while the reply was still queued behind other frames. Any frame from the laptop now counts as proof the link is alive, a missed heartbeat first gets one re-ping and 5 s more, and returning to the foreground handles queued frames before checking the link. A dead connection is still noticed within about 35 s.
