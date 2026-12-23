@@ -241,11 +241,14 @@ export function StartSessionScreen({
     : [];
   const sessionTime = (session: StoredSession): number | null | undefined =>
     sort === 'created' ? session.createdAt : session.updatedAt;
-  folderSessions.sort((a, b) => (sessionTime(b) ?? 0) - (sessionTime(a) ?? 0));
   const liveBySessionId = new Map<string, SessionView>();
   for (const s of sessions) {
     if (s.meta.deviceChannelId === selected?.channelId) liveBySessionId.set(s.meta.sessionId, s);
   }
+  const isRunning = (session: StoredSession): boolean =>
+    session.running === true || liveBySessionId.get(session.sessionId)?.status === 'live';
+  // Running sessions first: tapping one opens its chat, while a saved one is resumed on the laptop.
+  folderSessions.sort((a, b) => Number(isRunning(b)) - Number(isRunning(a)) || (sessionTime(b) ?? 0) - (sessionTime(a) ?? 0));
 
   /** A launch that succeeded closes this screen (the parent opens the session); keep it open on failure. */
   const finish = (outcome: LaunchOutcome): void => {
@@ -362,9 +365,9 @@ export function StartSessionScreen({
     return (
       <ul className="start-continue-list" aria-label="Recent sessions">
         {folderSessions.map((s) => {
-          const live = liveBySessionId.get(s.sessionId);
+          const running = isRunning(s);
           const when = formatLastSeen(sessionTime(s) ?? undefined, now) ?? 'Unknown date';
-          const detail = [s.branch, live ? 'open on this phone' : null].filter(Boolean).join(' · ');
+          const detail = [s.branch, running ? null : 'Resume on laptop'].filter(Boolean).join(' · ');
           const opening = openingId === s.sessionId;
           return (
             <li key={s.sessionId}>
@@ -377,7 +380,7 @@ export function StartSessionScreen({
                 <span className="start-continue-main">
                   <span className="start-continue-title">{s.title || 'Untitled session'}</span>
                   <span className="start-continue-meta">
-                    {s.running || live?.status === 'live' ? <span className="start-live-dot" aria-label="Running" /> : null}
+                    {running ? <span className="start-live-dot" aria-label="Running" /> : null}
                     {opening ? 'Opening…' : when}
                   </span>
                 </span>
@@ -633,7 +636,7 @@ export function StartSessionScreen({
                 ref={composerRef}
                 className="composer-input start-composer-input"
                 aria-label="First message"
-                placeholder={online ? 'What should Copilot work on?' : `${selected ? deviceLabel(selected) : 'Device'} is offline`}
+                placeholder={online ? `New session in ${folderLabel}: what should Copilot work on?` : `${selected ? deviceLabel(selected) : 'Device'} is offline`}
                 rows={2}
                 {...swipeDownToHideKeyboard()}
                 value={message}

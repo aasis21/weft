@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { FolderSummary, StoredSession } from '@aasis21/weft-shared';
@@ -377,12 +377,17 @@ describe('StartSessionScreen', () => {
     }));
   });
 
-  it('marks a session that is already open on this phone', () => {
+  it('lists running sessions first and marks saved ones as resumed on the laptop', () => {
     renderScreen({
       devices: [resumeDevice('C:\\CLP\\ModernOrder')],
-      sessions: [{ meta: { deviceChannelId: 'chan-1', sessionId: 'a' } } as unknown as SessionView],
+      sessions: [{ meta: { deviceChannelId: 'chan-1', sessionId: 'b' }, status: 'live' } as unknown as SessionView],
     });
-    expect(screen.getByRole('button', { name: /fix the auth bug/i }).textContent).toMatch(/open on this phone/i);
+    const rows = within(screen.getByRole('list', { name: /recent sessions/i })).getAllByRole('button');
+    expect(rows[0].textContent).toMatch(/add retries/i);
+    expect(rows[0].textContent).not.toMatch(/resume on laptop/i);
+    expect(within(rows[0]).getByLabelText('Running')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /fix the auth bug/i }).textContent).toMatch(/resume on laptop/i);
+    expect(screen.getByLabelText('First message')).toHaveAttribute('placeholder', expect.stringMatching(/^New session in /));
   });
 
   it('shows why a resume failed and keeps the list usable', async () => {

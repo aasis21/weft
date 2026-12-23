@@ -5,6 +5,10 @@ with the Weft extension and mobile app.
 
 ## Unreleased
 
+## 0.3.8
+
+- Changed: on the phone's Start session screen, running sessions are listed first, saved ones say "Resume on laptop" (tapping one starts Copilot on the laptop) instead of the old "open on this phone", and the message box says it starts a new session in the chosen folder.
+
 ## 0.3.7
 
 - Fixed: when a Start or Resume from the phone opened Copilot on the laptop and Copilot closed again before connecting (or its window was closed), the phone waited the full 2 minutes and then said the launch timed out. Station now notices within a few seconds and the phone shows "Copilot closed on the laptop before it connected to Weft", with the cause when Copilot's log names one (no extensions loaded, the session is open in another Copilot window, or a shutdown error during startup). The check runs in the background and never blocks Station.
