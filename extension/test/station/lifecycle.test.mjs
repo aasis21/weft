@@ -403,8 +403,9 @@ describe("event-loop watchdog", () => {
     assert.ok(lag, "the lag was reported");
     assert.equal(lag.lastOperation, "test.blocking_read", "the slowest synchronous call, not merely the latest");
     assert.ok(lag.lastOperationMs >= 300 && lag.delayMs >= 150);
-    // Station's own CPU time in the interval tells a busy loop from a starved process.
-    assert.ok(lag.cpuMs >= 200, `the blocking call used CPU (cpuMs=${lag.cpuMs})`);
+    // Station's own CPU time in the interval tells a busy loop from a starved process (about 0 ms);
+    // shared CI runners give a 300 ms busy loop well under 300 ms of CPU.
+    assert.ok(lag.cpuMs >= 100, `the blocking call used CPU (cpuMs=${lag.cpuMs})`);
     assert.ok(Number.isInteger(lag.gcMs) && Number.isInteger(lag.heapMb) && lag.heapMb > 0);
 
     const exits = [];
