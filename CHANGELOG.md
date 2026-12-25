@@ -5,6 +5,10 @@ with the Weft extension and mobile app.
 
 ## Unreleased
 
+## 0.3.11
+
+- Fixed: the Android app's keyboard still showed no suggestions or autocorrect after 0.3.10. The app replaced Android's normal text connection with a bare one that tells the keyboard nothing about the field, so Gboard turned prediction off in every text box. The app now uses the WebView's own connection, so the message box gets suggestions, autocorrect and capitalisation, and fields that turn them off (terminal, pairing code) keep them off.
+
 ## 0.3.10
 
 - Changed: in the Android app, "Choose from Library" opens Android's own photo picker (pick several at once) and "Take Photo" opens the phone's camera app, instead of the generic file chooser. If camera access was refused, the composer says how to allow it in Android settings; cancelling attaches nothing and shows no error. The message box now gets the keyboard's suggestions, autocorrect and capitalisation. The web app keeps its current picker.

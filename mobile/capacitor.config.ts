@@ -8,7 +8,6 @@ const config: CapacitorConfig = {
     androidScheme: 'https',
   },
   android: {
-    captureInput: true,
     webContentsDebuggingEnabled: false,
   },
 };
