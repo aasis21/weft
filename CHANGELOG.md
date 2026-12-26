@@ -5,6 +5,11 @@ with the Weft extension and mobile app.
 
 ## Unreleased
 
+## 0.3.12
+
+- Changed: sessions no longer join the phone's drawer by themselves. The drawer holds only sessions you open on the phone: start one, or resume one from the laptop's page. A session started at the laptop is listed on that page (green dot while it runs) and joins the drawer when you tap it. Sessions already in the drawer stay there. The in-app demo laptop still shows its session.
+- Fixed: tapping a session on the laptop's page that was already running but not yet on the phone left it "Connecting…" until the laptop's next list update; it now opens live straight away.
+
 ## 0.3.11
 
 - Fixed: the Android app's keyboard still showed no suggestions or autocorrect after 0.3.10. The app replaced Android's normal text connection with a bare one that tells the keyboard nothing about the field, so Gboard turned prediction off in every text box. The app now uses the WebView's own connection, so the message box gets suggestions, autocorrect and capitalisation, and fields that turn them off (terminal, pairing code) keep them off.

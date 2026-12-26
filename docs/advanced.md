@@ -37,6 +37,11 @@ edited in Control Center → **Phone access** or with `weft access`:
 Station applies a saved change immediately and sends the phone a fresh session list.
 Hiding a session never stops Copilot.
 
+The policy decides which sessions the phone **can** open. The phone's sessions drawer holds
+only the ones you open there: start a session or resume one from the laptop's page on the
+phone. A session started at the laptop is listed on that page (a green dot means it is
+running) and joins the drawer when you tap it.
+
 Inside a Copilot session:
 
 | Command | Effect |
@@ -57,7 +62,7 @@ settings carry over. Updating from 0.3.2 or earlier renames the stored launch pe
 ## Use Weft in the GitHub Copilot app
 
 Local Copilot app sessions load the same Weft extension and connect to Station like CLI
-sessions. They appear on the phone when the policy shows them. There is no pairing canvas
+sessions. The phone can open them from the laptop's page when the policy shows them. There is no pairing canvas
 or per-session QR any more. Resuming a saved session from the phone starts it in Copilot
 CLI. Cloud and remote-host app sessions are not on this laptop and do not appear.
 

@@ -23,9 +23,11 @@
 - **"Scan a new QR":** the Dev Tunnel was recreated with a new URL (or you switched
   the connection). Run `weft pair` (or Control Center → Pairing) and scan the QR with your paired
   phone; it keeps its pairing.
-- **A session does not appear on the phone:** it is outside the folders listed under
-  Control Center → Phone access, or it is hidden. Run `/weft show` in that session, or add
-  its folder. `/weft status` reports what the session sees.
+- **A session does not appear in the phone's drawer:** sessions join the drawer only when you
+  open them. Open the laptop's page on the phone and tap the session to resume it. If it is
+  not listed there either, it is outside the folders listed under Control Center → Phone
+  access, or it is hidden. Run `/weft show` in that session, or add its folder. `/weft status`
+  reports what the session sees.
 - **A session started from the phone never connects:** run `weft doctor`. After 30 seconds
   Station reports a known cause (for example, Copilot loaded no extensions) and closes the
   console it opened.

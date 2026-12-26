@@ -138,8 +138,8 @@ lists and the shared terminal remain Windows-only.
 > **New phone?** Use `weft pair --new-phone` (or **Replace paired phone**) only when
 > replacing the trusted phone or after clearing the phone browser's storage.
 
-**Copilot app sessions** connect to Station like CLI sessions and appear on the phone when
-phone access shows them. Resuming from the phone launches Copilot CLI. Cloud and
+**Copilot app sessions** connect to Station like CLI sessions, and the phone can open them
+from the laptop's page when phone access shows them. Resuming from the phone launches Copilot CLI. Cloud and
 remote-host app sessions are not on this laptop and do not appear.
 
 ## Product tour

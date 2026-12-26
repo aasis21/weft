@@ -15,6 +15,7 @@ import {
   stationSessions,
   stationStatus,
   watchState,
+  WATCH_COOLDOWN_MS,
 } from '@aasis21/weft-shared';
 import { upsertDevice } from '@/lib/devices';
 import { OFFLINE_AFTER_MS } from '@/lib/stationClient';
@@ -56,11 +57,12 @@ describe('session runtime over the Station channel', () => {
       expect(h.byKey(b.key)?.status).toBe('live');
       expect(h.snapshot().activeId).toBe(a.key);
 
-      // The chat on screen streams everything; the other session only sends summaries.
+      // The chat on screen streams everything; the other session only sends summaries once it has
+      // left the screen (opening it briefly showed it, and leaving a chat keeps detail for a moment).
+      await vi.advanceTimersByTimeAsync(WATCH_COOLDOWN_MS);
       expect(a.client.sentOfKind('control.watch_request').at(-1)).toMatchObject({ level: 'detail' });
       expect(a.client.sentOfKind('control.catch_up_request')).toHaveLength(1);
       expect(b.client.sentOfKind('control.watch_request').at(-1)).toMatchObject({ level: 'compact' });
-      expect(b.client.sentOfKind('control.catch_up_request')).toHaveLength(0);
 
       const saved = await loadSessions();
       expect(saved.sessions.map((s) => s.key).sort()).toEqual([a.key, b.key].sort());
@@ -119,9 +121,10 @@ describe('session runtime over the Station channel', () => {
       await h.unlist('s-a');
       expect(notificationSpies().notifySessionEnded).toHaveBeenCalledTimes(1);
 
+      const resumesBefore = h.station().stationFrames(STATION_FRAME.RESUME).length;
       const resumed = h.manager.resumeClosedSession(a.key);
       await h.flush();
-      expect(h.station().stationFrames(STATION_FRAME.RESUME)).toMatchObject([{ sessionId: 's-a' }]);
+      expect(h.station().stationFrames(STATION_FRAME.RESUME).slice(resumesBefore)).toMatchObject([{ sessionId: 's-a' }]);
       void resumed;
     });
 
@@ -134,6 +137,27 @@ describe('session runtime over the Station channel', () => {
 
       expect(h.byKey(a.key)).toMatchObject({ meta: { title: 'Renamed on laptop', cwd: 'C:\\repo' }, needsAttention: 3 });
       expect(h.byKey(a.key)?.timeline.busy).toBe(true);
+    });
+
+    it('keeps laptop sessions out of the drawer until opened from the device page, then shows them live', async () => {
+      await h.pairLaptop();
+      await h.snapshotFrom(LAPTOP, { sessions: [{ sessionId: 's-a', title: 'Fix login', cwd: 'C:\\repo' }] });
+      h.station().emitStation(stationSessions([
+        { sessionId: 's-a', title: 'Fix login', cwd: 'C:\\repo' },
+        { sessionId: 's-b', title: 'Started on the laptop', cwd: 'C:\\repo' },
+      ]));
+      await h.flush();
+      expect(h.sessions()).toHaveLength(0);
+
+      const opened = h.manager.resumeSession(LAPTOP, { sessionId: 's-a', title: 'Fix login', cwd: 'C:\\repo' });
+      await h.flush();
+      const resume = h.station().stationFrames(STATION_FRAME.RESUME)[0]!;
+      h.station().emitStation(stationLaunch({ requestId: String(resume.requestId), state: LAUNCH_STATE.CONNECTED, sessionId: 's-a' }));
+      await expect(opened).resolves.toEqual({ ok: true, sessionKey: `${LAPTOP}:s-a` });
+      await h.flush();
+
+      expect(h.sessions().map((s) => s.meta.sessionId)).toEqual(['s-a']);
+      expect(h.byKey(`${LAPTOP}:s-a`)?.status).toBe('live');
     });
   });
 
@@ -439,9 +463,10 @@ describe('session runtime over the Station channel', () => {
     it('resumes a session that closed on the laptop from its own screen', async () => {
       const a = await h.pair('s-a');
       await h.unlist('s-a');
+      const resumesBefore = h.station().stationFrames(STATION_FRAME.RESUME).length;
       const resumed = h.manager.resumeClosedSession(a.key);
       await h.flush();
-      const resume = h.station().stationFrames(STATION_FRAME.RESUME)[0]!;
+      const resume = h.station().stationFrames(STATION_FRAME.RESUME)[resumesBefore]!;
       expect(resume).toMatchObject({ sessionId: 's-a' });
       expect(h.byKey(a.key)?.launch).toMatchObject({ state: 'launching' });
 
@@ -451,7 +476,7 @@ describe('session runtime over the Station channel', () => {
 
       const again = h.manager.resumeClosedSession(a.key);
       await h.flush();
-      const retry = h.station().stationFrames(STATION_FRAME.RESUME)[1]!;
+      const retry = h.station().stationFrames(STATION_FRAME.RESUME)[resumesBefore + 1]!;
       h.station().emitStation(stationLaunch({ requestId: String(retry.requestId), state: LAUNCH_STATE.CONNECTED, sessionId: 's-a' }));
       await again;
       await h.pair('s-a');
@@ -463,10 +488,11 @@ describe('session runtime over the Station channel', () => {
       const a = await h.pair('s-a');
       await h.pair('s-b');
       h.manager.setActive(`${LAPTOP}:s-b`);
+      const resumesBefore = h.station().stationFrames(STATION_FRAME.RESUME).length;
 
       await expect(h.manager.resumeSession(LAPTOP, { sessionId: 's-a' })).resolves.toEqual({ ok: true, sessionKey: a.key });
       expect(h.snapshot().activeId).toBe(a.key);
-      expect(h.station().stationFrames(STATION_FRAME.RESUME)).toHaveLength(0);
+      expect(h.station().stationFrames(STATION_FRAME.RESUME)).toHaveLength(resumesBefore);
     });
   });
 
@@ -556,19 +582,22 @@ describe('session runtime over the Station channel', () => {
       await h.init();
       const a = await h.pair('s-a');
       const b = await h.pair('s-b');
+      await vi.advanceTimersByTimeAsync(WATCH_COOLDOWN_MS);
+      a.client.clearSent();
+      b.client.clearSent();
       const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
       document.dispatchEvent(new Event('visibilitychange'));
       await h.flush();
 
-      expect(watchLevels(h.station(), 's-a')).toEqual(['detail', 'compact']);
-      expect(watchLevels(h.station(), 's-b')).toEqual(['compact', 'compact']);
+      expect(watchLevels(h.station(), 's-a')).toEqual(['compact']);
+      expect(watchLevels(h.station(), 's-b')).toEqual(['compact']);
 
       await vi.advanceTimersByTimeAsync(STATION_TIMING.WATCH_RENEW_MS - 1_000);
-      expect(watchLevels(h.station(), 's-a')).toHaveLength(2);
-      expect(watchLevels(h.station(), 's-b')).toHaveLength(2);
+      expect(watchLevels(h.station(), 's-a')).toHaveLength(1);
+      expect(watchLevels(h.station(), 's-b')).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(1_000);
-      expect(watchLevels(h.station(), 's-a')).toEqual(['detail', 'compact', 'compact']);
-      expect(watchLevels(h.station(), 's-b')).toEqual(['compact', 'compact', 'compact']);
+      expect(watchLevels(h.station(), 's-a')).toEqual(['compact', 'compact']);
+      expect(watchLevels(h.station(), 's-b')).toEqual(['compact', 'compact']);
       expect(a.client.sentOfKind('control.watch_request').at(-1)?.leaseMs).toBeGreaterThan(STATION_TIMING.WATCH_RENEW_MS);
 
       visibility.mockReturnValue('visible');
@@ -582,19 +611,22 @@ describe('session runtime over the Station channel', () => {
     it('asks detail for 2 minutes renewed every 45 s, compact for 15 minutes, and follows a shorter grant', async () => {
       const a = await h.pair('s-a');
       const b = await h.pair('s-b');
+      await vi.advanceTimersByTimeAsync(WATCH_COOLDOWN_MS);
       const watches = (client: typeof a.client) => client.sentOfKind('control.watch_request');
       expect(watches(a.client).at(-1)).toMatchObject({ level: 'detail', leaseMs: 120_000 });
       expect(watches(b.client).at(-1)).toMatchObject({ level: 'compact', leaseMs: 900_000 });
+      const compact = watches(b.client).at(-1)!;
+      a.client.clearSent();
+      b.client.clearSent();
 
       await vi.advanceTimersByTimeAsync(45_000);
-      expect(watches(a.client)).toHaveLength(2);
-      expect(watches(b.client)).toHaveLength(1);
+      expect(watches(a.client)).toHaveLength(1);
+      expect(watches(b.client)).toHaveLength(0);
 
-      const compact = watches(b.client).at(-1)!;
       b.client.emit(watchState(String(compact.watchId), 'compact', 30_000));
       await h.flush();
       await vi.advanceTimersByTimeAsync(15_000);
-      expect(watches(b.client)).toHaveLength(2);
+      expect(watches(b.client)).toHaveLength(1);
     });
   });
   describe('demo', () => {

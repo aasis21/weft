@@ -564,7 +564,7 @@ export function WeftDrawer({
             </>
           ) : null}
           {sessions.length === 0 ? (
-            <p className="drawer-empty">No sessions joined yet.</p>
+            <p className="drawer-empty">No sessions open. Start or resume one from a laptop's page.</p>
           ) : (
             <>
               {activeGroup.length > 0 ? (

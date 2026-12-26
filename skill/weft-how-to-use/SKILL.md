@@ -172,8 +172,10 @@ logs; the shell's own history can still persist data. See
   `~/.weft/supabase.json`, or write `{"url": "...", "anonKey": "..."}` there.
 - **`/weft` says Station is not running** — run `weft on`. Sessions connect by
   themselves once it runs.
-- **A session is missing on the phone** — it is outside your shared folders or hidden.
-  Run `/weft show` in it, or share its folder with `weft access add <path>`.
+- **A session is missing from the phone's drawer** — sessions join the drawer only when opened
+  on the phone: tap it on the laptop's page to resume it. If it is not listed there, it is
+  outside your shared folders or hidden. Run `/weft show` in it, or share its folder with
+  `weft access add <path>`.
 - **Sign-in required** — `weft signin`.
 - **Phone launches never connect** — run `weft doctor`. Station reports a known cause
   (for example, Copilot loaded no extensions) after 30 seconds.

@@ -723,10 +723,11 @@ export class SessionRuntime {
 
   // --- the session list --------------------------------------------------------------------------
   /**
-   * Station's visible sessions. New ones are added, listed ones come (back) up, and any other
-   * session of this laptop has ended. `full` marks a snapshot: it also settles dismissals, gives
-   * missing sessions a moment to redial, and re-sends every watch, since each relay starts at "off"
-   * after a (re)bind.
+   * Station's visible sessions. Only sessions already on this phone are tracked: a session joins the
+   * drawer when the user starts or resumes it from a device page (see `onLaunch`), never by itself.
+   * Listed ones come (back) up, and any other session of this laptop on the phone has ended. `full`
+   * marks a snapshot: it also settles dismissals, gives missing sessions a moment to redial, and
+   * re-sends every watch, since each relay starts at "off" after a (re)bind.
    */
   private applySessionList(channelId: string, summaries: SessionSummary[], full: boolean): void {
     const ids = new Set(summaries.map((s) => s.sessionId));
@@ -744,9 +745,13 @@ export class SessionRuntime {
     for (const summary of summaries) {
       const key = sessionKey(channelId, summary.sessionId);
       if (this.dismissed.has(key)) continue;
+      if (!this.session(key)) {
+        // The in-app demo laptop has no device page to open from, so it still shows its sessions.
+        if (this.device(channelId)?.demo !== true) continue;
+        this.addListedSession(channelId, summary);
+      }
       this.awaitingListing.delete(key);
       this.timersFor(key).clear('listing');
-      if (!this.session(key)) this.addListedSession(channelId, summary);
       this.store.dispatch(sessionSummaryApplied({ id: key, summary }));
       const session = this.session(key);
       if (session?.connection.status === 'ended' && this.persisted(key)) void patchSession(key, { endedAt: undefined });
@@ -996,13 +1001,18 @@ export class SessionRuntime {
         }
         const key = sessionKey(channelId, sessionId);
         if (!this.session(key)) {
-          this.awaitingListing.set(key, this.clock() + LAUNCH_LISTING_GRACE_MS);
-          this.armListingCheck(channelId, key, LAUNCH_LISTING_GRACE_MS);
+          // Resuming a session that already runs: Station lists it already and sends no new list.
+          const alreadyListed = this.listed.get(channelId)?.has(sessionId) === true;
+          if (!alreadyListed) {
+            this.awaitingListing.set(key, this.clock() + LAUNCH_LISTING_GRACE_MS);
+            this.armListingCheck(channelId, key, LAUNCH_LISTING_GRACE_MS);
+          }
           this.addListedSession(channelId, {
             sessionId, title: pending.title, cwd: pending.cwd ?? '',
             connectedAt: this.clock(), lastActivityAt: null, busy: null, pendingApprovals: 0, pendingForms: 0,
           });
           this.store.dispatch(titleSet({ id: key, title: pending.title }));
+          if (alreadyListed) this.sessionUp(key);
         } else if (this.session(key)?.connection.status !== 'live') {
           this.awaitingListing.set(key, this.clock() + LAUNCH_LISTING_GRACE_MS);
           this.armListingCheck(channelId, key, LAUNCH_LISTING_GRACE_MS);

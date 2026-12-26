@@ -7,7 +7,7 @@
 //   expect(h.byKey(key)?.timeline.items).toHaveLength(1);
 //   expect(client.sentOfKind('control.watch_request')).toHaveLength(1);
 import { vi } from 'vitest';
-import { stationSessions, stationSnapshot } from '@aasis21/weft-shared';
+import { LAUNCH_STATE, STATION_FRAME, stationLaunch, stationSessions, stationSnapshot } from '@aasis21/weft-shared';
 import type { SessionSummary } from '@aasis21/weft-shared';
 import { createSessionRuntime, type SessionRuntime } from '@/session/runtime/sessionRuntime';
 import { sessionKey } from '@/session/model';
@@ -52,7 +52,11 @@ export interface RuntimeHarness {
   station(channelId?: string): FakeStationLink;
   /** Station's snapshot (full list) for a laptop. Lists every session added with `pair`. */
   snapshotFrom(channelId?: string, extra?: Partial<Parameters<typeof stationSnapshot>[0]>): Promise<void>;
-  /** List a live session on a laptop (pairing the laptop first if needed) and return its stream. */
+  /**
+   * List a live session on a laptop (pairing the laptop first if needed) and return its stream. A
+   * session not yet on the phone is opened the way the device page does it: Resume, then Station's
+   * "connected" reply. The chat that was on screen stays on screen.
+   */
   pair(sessionId?: string, opts?: { title?: string; cwd?: string; laptop?: string }): Promise<PairResult>;
   /** Station drops a session from its list (it closed on the laptop). */
   unlist(sessionId: string, laptop?: string): Promise<void>;
@@ -140,6 +144,20 @@ export function makeRuntime(): RuntimeHarness {
         await flushAsync();
       }
       const key = sessionKey(laptop, id);
+      if (!manager.getSnapshot().sessions.some((s) => s.meta.key === key)) {
+        const previouslyActive = manager.getSnapshot().activeId;
+        const opened = manager.resumeSession(laptop, { sessionId: id, title: opts.title ?? null, cwd: opts.cwd ?? null });
+        await flushAsync();
+        const resume = station(laptop).stationFrames(STATION_FRAME.RESUME).at(-1);
+        if (resume) {
+          station(laptop).emitStation(stationLaunch({
+            requestId: String(resume.requestId), state: LAUNCH_STATE.CONNECTED, sessionId: id,
+          }));
+        }
+        await opened;
+        if (previouslyActive) manager.setActive(previouslyActive);
+        await flushAsync();
+      }
       return { key, channelId: key, sessionId: id, client: station(laptop).session(id), station: station(laptop) };
     },
     async unlist(sessionId, laptop = LAPTOP) {
